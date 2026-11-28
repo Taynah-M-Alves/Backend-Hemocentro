@@ -898,10 +898,60 @@
                 "aprovar"
               ]
             },
-            "description": "Grava paciente, transfusões, pesquisas e kits numa transação. Body {} cria paciente novo; { \"pacienteId\": \"...\" } liga a um paciente existente. 422 sem nome ou nascimento, com transfusão sem cidade de destino, ou com cidade/colaborador/instituição que não está cadastrado (cidades e colaboradores não são mais criados na aprovação); 409 se o prontuário já for de outro paciente (o id dele vem em \"pacienteId\", fora da mensagem).",
+            "description": "Grava paciente, transfusões, pesquisas e kits numa transação. Body {} cria paciente novo; { \"pacienteId\": \"...\" } liga a um paciente existente. 422 sem nome ou nascimento, com transfusão sem cidade de destino, ou com cidade/colaborador/instituição que não está cadastrado (cidades e colaboradores não são mais criados na aprovação); 409 se o prontuário já for de outro paciente (o id dele vem em \"pacienteId\", fora da mensagem). Com pacienteId, os campos da tela de revisão (nome, nascimento, prontuário, sexo, raça, ABO/Rh, mãe, diagnóstico, cartão SUS e município) ficam com o valor revisado (a revisora já escolheu entre o cadastro e a ficha nova); valor vazio não apaga o cadastro, e os outros campos só são preenchidos se estavam vazios. Cada campo trocado do cadastro vira um CAMPO_EDITADO na auditoria (campo \"paciente.<campo>\", valor anterior e novo). Transfusão com nº de doação que já está no banco é ignorada (vai em avisos).",
             "body": {
               "mode": "raw",
               "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.gravacao && j.gravacao.pacienteId) pm.collectionVariables.set('pacienteId', j.gravacao.pacienteId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Aprovar ficha ligando a paciente existente",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "{{usuarioId}}",
+                "description": "Quem está usando o sistema (provisório até existir login)"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/fichas/{{fichaId}}/aprovar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "fichas",
+                "{{fichaId}}",
+                "aprovar"
+              ]
+            },
+            "description": "Mesma rota, para a ficha de um paciente já cadastrado (botão \"Pesquisar paciente\" na revisão). Use {{pacienteId}} de \"Buscar pacientes\". O cadastro fica com os valores revisados e cada troca vai para a auditoria.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pacienteId\": \"{{pacienteId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

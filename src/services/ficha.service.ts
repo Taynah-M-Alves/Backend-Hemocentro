@@ -422,6 +422,15 @@ export class FichaService {
           data: [
             { tipo: 'FICHA_VALIDADA', ...alvo },
             ...(dto.pacienteId ? [{ tipo: 'VINCULO_CONFIRMADO' as const, ...alvo }] : []),
+            // Cadastro do paciente trocado pelo valor escolhido na revisão
+            ...gravacao.pacienteAlterado.map((m) => ({
+              tipo: 'CAMPO_EDITADO' as const,
+              ...alvo,
+              campo: `paciente.${m.campo}`,
+              valorAnterior: m.anterior,
+              valorPosterior: m.posterior,
+              justificativa: 'Cadastro do paciente atualizado na aprovação',
+            })),
           ],
         });
         return gravacao;

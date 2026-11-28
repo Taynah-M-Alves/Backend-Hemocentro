@@ -9,7 +9,7 @@ import type {
   TransfusaoExtraida,
 } from '../types/ficha.types.js';
 import { camposFaltandoNaTransfusao } from '../utils/ficha-sanitize.js';
-import { paraData } from '../utils/formatos.js';
+import { dataSemHora, nomeMunicipio, paraData } from '../utils/formatos.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -17,7 +17,19 @@ export interface ResultadoGravacao {
   resumo: ResumoGravacao;
   /** Linhas não gravadas ou gravadas sem algum dado, para conferência */
   avisos: string[];
+  /** Campos do paciente já cadastrado que a aprovação trocou (vão para a auditoria) */
+  pacienteAlterado: { campo: string; anterior: string | null; posterior: string | null }[];
 }
+
+/** Campos que a tela de revisão compara com o cadastro: o valor escolhido na revisão substitui o do banco. */
+const CAMPOS_DA_REVISAO = new Set([
+  'nome', 'dataNascimento', 'prontuario', 'sexo', 'raca', 'aboRh',
+  'nomeMae', 'diagnostico', 'cartaoSus', 'municipioId',
+]);
+
+/** Valor como texto para comparar e para a auditoria (datas em AAAA-MM-DD). */
+const comoTexto = (v: unknown) =>
+  v === null || v === undefined ? null : v instanceof Date ? dataSemHora(v) : String(v);
 
 /** Paciente com nome e nascimento já conferidos (exigirIdentificacao). */
 type PacienteIdentificado = PacienteExtraido & {
@@ -72,7 +84,7 @@ export class FichaPersistenciaService {
     pacienteExistenteId: string | null,
   ): Promise<ResultadoGravacao> {
     const avisos: string[] = [];
-    const { id: pacienteId, criado } = await this.salvarPaciente(
+    const { id: pacienteId, criado, alterados } = await this.salvarPaciente(
       tx,
       ficha.paciente,
       pacienteExistenteId,
@@ -106,20 +118,22 @@ export class FichaPersistenciaService {
       else resumo.kitsIgnorados++;
     }
 
-    return { resumo, avisos };
+    return { resumo, avisos, pacienteAlterado: alterados };
   }
 
   // ── Paciente ──────────────────────────────────────────────────────────────
 
   /**
-   * Sem pacienteExistenteId, cria um paciente novo. Com ele, liga a ficha a esse paciente
-   * e só preenche campos que estavam vazios (nunca apaga o que já foi gravado).
+   * Sem pacienteExistenteId, cria um paciente novo. Com ele, liga a ficha a esse paciente.
+   * Os campos da tela de revisão (CAMPOS_DA_REVISAO) ficam com o valor revisado, porque a revisora
+   * já escolheu entre o cadastro e a ficha nova; os outros só são preenchidos se estavam vazios.
+   * Valor vazio na revisão nunca apaga o que já foi gravado.
    */
   private async salvarPaciente(
     tx: Tx,
     p: PacienteIdentificado,
     pacienteExistenteId: string | null,
-  ): Promise<{ id: string; criado: boolean }> {
+  ): Promise<{ id: string; criado: boolean; alterados: ResultadoGravacao['pacienteAlterado'] }> {
     const { municipio, ufMunicipio, ...campos } = p;
     const dados = {
       ...campos,
@@ -129,23 +143,30 @@ export class FichaPersistenciaService {
 
     if (!pacienteExistenteId) {
       const novo = await tx.paciente.create({ data: dados });
-      return { id: novo.id, criado: true };
+      return { id: novo.id, criado: true, alterados: [] };
     }
 
     const existente = await tx.paciente.findUnique({
       where: { id: pacienteExistenteId },
+      include: { municipio: { include: { estados: { select: { uf: true } } } } },
     });
     if (!existente) {
       throw new NotFoundException(`Paciente ${pacienteExistenteId} não encontrado.`);
     }
-    const vazios = Object.fromEntries(
-      Object.entries(dados).filter(
-        ([campo, valor]) =>
-          valor !== null && existente[campo as keyof typeof existente] === null,
-      ),
-    );
-    await tx.paciente.update({ where: { id: existente.id }, data: vazios });
-    return { id: existente.id, criado: false };
+    const mudancas = Object.entries(dados).filter(([campo, valor]) => {
+      const atual = existente[campo as keyof typeof existente];
+      if (valor === null) return false;
+      return CAMPOS_DA_REVISAO.has(campo) ? comoTexto(valor) !== comoTexto(atual) : atual === null;
+    });
+    await tx.paciente.update({ where: { id: existente.id }, data: Object.fromEntries(mudancas) });
+    const alterados = mudancas
+      .filter(([campo]) => existente[campo as keyof typeof existente] !== null)
+      .map(([campo, valor]) =>
+        campo === 'municipioId'
+          ? { campo: 'municipio', anterior: nomeMunicipio(existente.municipio), posterior: `${municipio} / ${ufMunicipio}` }
+          : { campo, anterior: comoTexto(existente[campo as keyof typeof existente]), posterior: comoTexto(valor) },
+      );
+    return { id: existente.id, criado: false, alterados };
   }
 
   // ── Registros clínicos ────────────────────────────────────────────────────
