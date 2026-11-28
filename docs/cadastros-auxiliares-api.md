@@ -1,6 +1,6 @@
 # Cadastros auxiliares: contrato do backend
 
-Implementação local de instituições e colaboradores, com administração exclusiva do perfil `GESTOR`. Documento para integração do frontend por Thaís e Natália. As alterações ainda precisam ser revisadas e publicadas pelo grupo.
+Implementação local de instituições e colaboradores, com administração liberada para `GESTOR` e `COLABORADOR` (28/11/2026). Documento para integração do frontend por Thaís e Natália. As alterações ainda precisam ser revisadas e publicadas pelo grupo.
 
 ## Autenticação e proteção
 
@@ -9,7 +9,7 @@ Implementação local de instituições e colaboradores, com administração exc
 - Em POST e PATCH, enviar `X-CSRF-Token` da sessão e `Content-Type: application/json` quando houver JSON.
 - A sessão precisa estar válida, com usuário ativo e sem troca obrigatória de senha pendente.
 - Consultas operacionais de opções ativas: `GESTOR` ou `COLABORADOR`.
-- Listagem administrativa, criação, edição, inativação e reativação: apenas `GESTOR`.
+- Listagem administrativa, criação, edição, inativação e reativação: `GESTOR` ou `COLABORADOR`; toda alteração vai para a auditoria (`CADASTRO_ALTERADO`).
 - O menu e a rota da futura tela devem respeitar essa regra; o backend também a verifica.
 
 ## Rotas
@@ -17,19 +17,19 @@ Implementação local de instituições e colaboradores, com administração exc
 | Método | Endereço                           | Acesso          | Resultado                                         |
 | ------ | ---------------------------------- | --------------- | ------------------------------------------------- |
 | GET    | `/api/instituicoes`                | Ambos os perfis | Instituições ativas, ordenadas pelo nome          |
-| GET    | `/api/instituicoes/gerenciamento`  | Gestor          | Todas as instituições, ativas e inativas          |
-| POST   | `/api/instituicoes`                | Gestor          | Cadastra uma instituição; HTTP 201                |
-| PATCH  | `/api/instituicoes/:id`            | Gestor          | Altera o nome; HTTP 200                           |
-| POST   | `/api/instituicoes/:id/inativar`   | Gestor          | Define `ativo: false`; HTTP 200                   |
-| POST   | `/api/instituicoes/:id/reativar`   | Gestor          | Define `ativo: true`; HTTP 200                    |
-| GET    | `/api/colaboradores?busca=mar`     | Ambos os perfis | Somente ativos; busca opcional; até 20 resultados |
-| GET    | `/api/colaboradores/gerenciamento` | Gestor          | Todos os colaboradores, sem o limite de 20        |
-| POST   | `/api/colaboradores`               | Gestor          | Cadastra um profissional; HTTP 201                |
-| PATCH  | `/api/colaboradores/:id`           | Gestor          | Altera o nome; HTTP 200                           |
-| POST   | `/api/colaboradores/:id/inativar`  | Gestor          | Define `ativo: false`; HTTP 200                   |
-| POST   | `/api/colaboradores/:id/reativar`  | Gestor          | Define `ativo: true`; HTTP 200                    |
+| GET    | `/api/instituicoes/gerenciamento`  | Gestor ou colab.| Todas as instituições, ativas e inativas          |
+| POST   | `/api/instituicoes`                | Gestor ou colab.| Cadastra uma instituição; HTTP 201                |
+| PATCH  | `/api/instituicoes/:id`            | Gestor ou colab.| Altera o nome; HTTP 200                           |
+| POST   | `/api/instituicoes/:id/inativar`   | Gestor ou colab.| Define `ativo: false`; HTTP 200                   |
+| POST   | `/api/instituicoes/:id/reativar`   | Gestor ou colab.| Define `ativo: true`; HTTP 200                    |
+| GET    | `/api/colaboradores?busca=mar`     | Ambos os perfis | Todos; `?ativo=true` só ativos (select), `false` só inativos; até 20 |
+| GET    | `/api/colaboradores/gerenciamento` | Gestor ou colab.| Todos os colaboradores, sem o limite de 20        |
+| POST   | `/api/colaboradores`               | Gestor ou colab.| Cadastra um profissional; HTTP 201                |
+| PATCH  | `/api/colaboradores/:id`           | Gestor ou colab.| Altera o nome; HTTP 200                           |
+| POST   | `/api/colaboradores/:id/inativar`  | Gestor ou colab.| Define `ativo: false`; HTTP 200                   |
+| POST   | `/api/colaboradores/:id/reativar`  | Gestor ou colab.| Define `ativo: true`; HTTP 200                    |
 
-As rotas de gerenciamento não recebem filtros de busca ou situação neste momento; a interface pode filtrar a lista retornada. `GET /colaboradores` retorna somente ativos independentemente de um antigo parâmetro `ativo`; para consultar inativos, usar a rota de gerenciamento com sessão de gestor.
+As rotas de gerenciamento não recebem filtros neste momento; a interface pode filtrar a lista retornada. `GET /colaboradores` e `GET /instituicoes` aceitam `?ativo=true|false` (sem ele, todos); o select das fichas usa `ativo=true`.
 
 ## Corpos e respostas
 

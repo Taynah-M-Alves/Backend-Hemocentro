@@ -4,6 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { CriarColaboradorDto } from '../dtos/colaborador.dto.js';
+import { motivoAtivo, registrarCadastro } from '../utils/auditoria-cadastro.js';
 import { PrismaService } from './prisma.service.js';
 @Injectable()
 export class ColaboradorService {
@@ -63,21 +64,28 @@ export class ColaboradorService {
     }));
   }
 
-  criar(dto: CriarColaboradorDto) {
-    return this.salvar(dto);
+  criar(dto: CriarColaboradorDto, autorId: number | null) {
+    return this.salvar(dto, autorId);
   }
 
   /** 404 se não existir (filtro do Prisma); 409 se outro colaborador já tiver o nome. */
-  alterar(id: number, dto: CriarColaboradorDto) {
-    return this.salvar(dto, id);
+  alterar(id: number, dto: CriarColaboradorDto, autorId: number | null) {
+    return this.salvar(dto, autorId, id);
   }
 
-  definirAtivo(id: number, ativo: boolean) {
-    return this.prisma.colaborador.update({ where: { id }, data: { ativo } });
+  definirAtivo(id: number, ativo: boolean, autorId: number | null) {
+    return this.prisma.$transaction(async (tx) => {
+      const antes = await tx.colaborador.findUniqueOrThrow({ where: { id } });
+      const depois = await tx.colaborador.update({ where: { id }, data: { ativo } });
+      if (antes.ativo !== ativo) {
+        await registrarCadastro(tx, autorId, { colaboradorId: id }, 'ativo', String(antes.ativo), String(ativo), motivoAtivo(ativo));
+      }
+      return depois;
+    });
   }
 
   /** Confere e grava na mesma transação, impedindo duplicatas simultâneas por estas rotas. */
-  private salvar(dto: CriarColaboradorDto, id?: number) {
+  private salvar(dto: CriarColaboradorDto, autorId: number | null, id?: number) {
     return this.prisma.$transaction(
       async (tx) => {
         const [existe] = await tx.$queryRaw<{ id: number }[]>`
@@ -90,9 +98,17 @@ export class ColaboradorService {
             `Já existe colaborador com o nome "${dto.nome}", ativo ou inativo.`,
           );
         }
-        return id === undefined
-          ? tx.colaborador.create({ data: dto })
-          : tx.colaborador.update({ where: { id }, data: dto });
+        if (id === undefined) {
+          const novo = await tx.colaborador.create({ data: dto });
+          await registrarCadastro(tx, autorId, { colaboradorId: novo.id }, null, null, novo.nome, 'Cadastro criado');
+          return novo;
+        }
+        const antes = await tx.colaborador.findUniqueOrThrow({ where: { id } });
+        const depois = await tx.colaborador.update({ where: { id }, data: dto });
+        if (antes.nome !== depois.nome) {
+          await registrarCadastro(tx, autorId, { colaboradorId: id }, 'nome', antes.nome, depois.nome, 'Cadastro alterado');
+        }
+        return depois;
       },
       { isolationLevel: 'Serializable' },
     );

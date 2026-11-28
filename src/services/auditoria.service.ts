@@ -59,6 +59,10 @@ export class AuditoriaService {
       paciente: e.paciente,
       campo: e.campo,
       pagina: e.pagina,
+      // CADASTRO_ALTERADO: o cadastro alterado
+      colaboradorId: e.colaboradorId,
+      instituicaoId: e.instituicaoId,
+      usuarioAlteradoId: e.usuarioAlteradoId,
     }));
     return {
       contadores: { eventos: total, edicoes, validacoes },
@@ -109,6 +113,7 @@ export class AuditoriaService {
     const cabecalho = [
       'codigo', 'ocorrido_em', 'tipo', 'usuario', 'ficha', 'lote', 'paciente',
       'campo', 'pagina', 'valor_anterior', 'valor_posterior', 'justificativa',
+      'colaborador_id', 'instituicao_id', 'usuario_alterado_id',
     ];
     const linhas = eventos.map((e) => [
       codigoEvento(e.id),
@@ -123,6 +128,9 @@ export class AuditoriaService {
       e.valorAnterior ?? '',
       e.valorPosterior ?? '',
       e.justificativa ?? '',
+      e.colaboradorId ?? '',
+      e.instituicaoId ?? '',
+      e.usuarioAlteradoId ?? '',
     ]);
     return gerarXlsx('Trilha de auditoria', [cabecalho, ...linhas]);
   }

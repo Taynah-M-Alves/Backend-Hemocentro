@@ -109,26 +109,27 @@ enum TipoEvento {
   FICHA_RECUSADA
   VINCULO_CONFIRMADO
   CONSULTA
+  CADASTRO_ALTERADO // colaborador, instituição ou usuário criado, editado, inativado ou reativado
 }
 
 // ─── Paciente e cadastros auxiliares ─────────────────────────────────────────
 
 model Paciente {
-  id             String   @id @default(uuid()) @db.Uuid
-  nome           String   @db.VarChar(255)
-  nomeSocial     String?  @map("nome_social") @db.VarChar(255) // "Apelido / Nome social"
+  id             String    @id @default(uuid()) @db.Uuid
+  nome           String    @db.VarChar(255)
+  nomeSocial     String?   @map("nome_social") @db.VarChar(255) // "Apelido / Nome social"
   sexo           Sexo?
-  raca           Raca?    @map("raca_cor")
-  aboRh          Abo?     @map("abo_rh")
+  raca           Raca?     @map("raca_cor")
+  aboRh          Abo?      @map("abo_rh")
   dataNascimento DateTime? @map("data_nascimento") @db.Date // pode faltar na ficha
-  prontuario     Int?     @unique
-  cpf            String?  @unique @db.VarChar(11)
-  cartaoSus      String?  @unique @map("cartao_sus") @db.VarChar(15)
-  diagnostico    String?  @db.VarChar(255)
-  nomeMae        String?  @map("nome_mae") @db.VarChar(255)
-  nomePai        String?  @map("nome_pai") @db.VarChar(255)
-  alergias       String?  @db.VarChar(255) // null = não informado (não significa "sem alergias")
-  municipioId    Int?     @map("municipio_paciente_id")
+  prontuario     Int?      @unique
+  cpf            String?   @unique @db.VarChar(11)
+  cartaoSus      String?   @unique @map("cartao_sus") @db.VarChar(15)
+  diagnostico    String?   @db.VarChar(255)
+  nomeMae        String?   @map("nome_mae") @db.VarChar(255)
+  nomePai        String?   @map("nome_pai") @db.VarChar(255)
+  alergias       String?   @db.VarChar(255) // null = não informado (não significa "sem alergias")
+  municipioId    Int?      @map("municipio_paciente_id")
 
   municipio Cidade? @relation(fields: [municipioId], references: [id])
 
@@ -178,6 +179,7 @@ model Colaborador {
 
   fichasLiberadas     FichaTransfusional[] @relation("ResponsavelLiberacao")
   pesquisasRealizadas PesquisaAnticorpos[] @relation("ResponsavelPesquisa")
+  eventos             EventoAuditoria[]
 
   @@map("colaborador")
 }
@@ -189,6 +191,7 @@ model Instituicao {
   ativo Boolean @default(true)
 
   fichasTransfusionais FichaTransfusional[]
+  eventos              EventoAuditoria[]
 
   @@map("instituicao")
 }
@@ -197,15 +200,15 @@ model Instituicao {
 
 /// Uma linha da Ficha Transfusional Imuno-Hematologia Receptor
 model FichaTransfusional {
-  id                 Int            @id @default(autoincrement())
-  dataEnvio          DateTime       @map("data_envio") @db.Date
-  tipoHemocomponente String         @map("tipo_hemocomponente") @db.VarChar(100)
-  numeroDoacao       String         @unique @map("numero_doacao") @db.VarChar(30)
-  numeroServico      String?        @map("numero_servico") @db.VarChar(30)
-  tracejador         String?        @db.VarChar(50)
-  grsRhd             Abo            @map("grs_rhd")
-  volMl              Int            @map("vol_ml")
-  testesPai          ResultadoTeste @map("testes_pai")
+  id                 Int                   @id @default(autoincrement())
+  dataEnvio          DateTime              @map("data_envio") @db.Date
+  tipoHemocomponente String                @map("tipo_hemocomponente") @db.VarChar(100)
+  numeroDoacao       String                @unique @map("numero_doacao") @db.VarChar(30)
+  numeroServico      String?               @map("numero_servico") @db.VarChar(30)
+  tracejador         String?               @db.VarChar(50)
+  grsRhd             Abo                   @map("grs_rhd")
+  volMl              Int                   @map("vol_ml")
+  testesPai          ResultadoTeste        @map("testes_pai")
   provaCruzada       ResultadoProvaCruzada @map("prova_cruzada")
 
   pacienteId String   @map("paciente_id") @db.Uuid
@@ -348,21 +351,22 @@ enum FinalidadeTokenSenha {
 
 /// Conta de acesso ao sistema. GESTOR: tudo; COLABORADOR: tudo menos criar/inativar/reativar usuário.
 model Usuario {
-  id            Int               @id @default(autoincrement())
-  nome          String            @db.VarChar(255)
-  email         String            @unique @db.VarChar(255)
-  ativo         Boolean           @default(true)
-  senhaHash     String?           @map("senha_hash") @db.Text
-  perfil        PerfilUsuario     @default(COLABORADOR)
-  colaboradorId Int?              @unique @map("colaborador_id")
+  id                        Int           @id @default(autoincrement())
+  nome                      String        @db.VarChar(255)
+  email                     String        @unique @db.VarChar(255)
+  ativo                     Boolean       @default(true)
+  senhaHash                 String?       @map("senha_hash") @db.Text
+  perfil                    PerfilUsuario @default(COLABORADOR)
+  colaboradorId             Int?          @unique @map("colaborador_id")
   /// true: o login só libera a troca de senha (POST /api/auth/trocar-senha) até ele trocar
-  trocarSenhaNoProximoLogin Boolean @default(false) @map("trocar_senha_no_proximo_login")
+  trocarSenhaNoProximoLogin Boolean       @default(false) @map("trocar_senha_no_proximo_login")
 
   colaborador     Colaborador?        @relation(fields: [colaboradorId], references: [id])
   lotesEnviados   Lote[]
   fichasEmRevisao FichaDigitalizada[] @relation("Revisor")
   fichasValidadas FichaDigitalizada[] @relation("Validador")
-  eventos         EventoAuditoria[]
+  eventos         EventoAuditoria[]   @relation("AutorEvento")
+  alteracoes      EventoAuditoria[]   @relation("UsuarioAlterado")
 
   sessoes     SessaoUsuario[]
   tokensSenha TokenSenha[]
@@ -479,25 +483,32 @@ model FichaDigitalizada {
 
 /// Trilha de auditoria: quem fez o quê, quando, e o valor antes e depois de cada edição
 model EventoAuditoria {
-  id             Int        @id @default(autoincrement())
-  tipo           TipoEvento
-  ocorridoEm     DateTime   @default(now()) @map("ocorrido_em")
-  usuarioId      Int?       @map("usuario_id") // null = o próprio sistema (fila da IA)
-  loteId         Int?       @map("lote_id")
-  documentoId    Int?       @map("documento_id")
-  fichaId        Int?       @map("ficha_id")
-  pacienteId     String?    @map("paciente_id") @db.Uuid
-  campo          String?    @db.VarChar(100) // ex.: Nome da mãe
-  pagina         Int?
-  valorAnterior  String?    @map("valor_anterior") @db.Text // sugestão da extração
-  valorPosterior String?    @map("valor_posterior") @db.Text // correção humana
-  justificativa  String?    @db.Text
+  id                Int        @id @default(autoincrement())
+  tipo              TipoEvento
+  ocorridoEm        DateTime   @default(now()) @map("ocorrido_em")
+  usuarioId         Int?       @map("usuario_id") // null = o próprio sistema (fila da IA)
+  loteId            Int?       @map("lote_id")
+  documentoId       Int?       @map("documento_id")
+  fichaId           Int?       @map("ficha_id")
+  pacienteId        String?    @map("paciente_id") @db.Uuid
+  // CADASTRO_ALTERADO: qual cadastro mudou (um dos três)
+  colaboradorId     Int?       @map("colaborador_id")
+  instituicaoId     Int?       @map("instituicao_id")
+  usuarioAlteradoId Int?       @map("usuario_alterado_id")
+  campo             String?    @db.VarChar(100) // ex.: Nome da mãe
+  pagina            Int?
+  valorAnterior     String?    @map("valor_anterior") @db.Text // sugestão da extração
+  valorPosterior    String?    @map("valor_posterior") @db.Text // correção humana
+  justificativa     String?    @db.Text
 
-  usuario   Usuario?           @relation(fields: [usuarioId], references: [id])
-  lote      Lote?              @relation(fields: [loteId], references: [id])
-  documento Documento?         @relation(fields: [documentoId], references: [id])
-  ficha     FichaDigitalizada? @relation(fields: [fichaId], references: [id])
-  paciente  Paciente?          @relation(fields: [pacienteId], references: [id])
+  usuario         Usuario?           @relation("AutorEvento", fields: [usuarioId], references: [id])
+  colaborador     Colaborador?       @relation(fields: [colaboradorId], references: [id])
+  instituicao     Instituicao?       @relation(fields: [instituicaoId], references: [id])
+  usuarioAlterado Usuario?           @relation("UsuarioAlterado", fields: [usuarioAlteradoId], references: [id])
+  lote            Lote?              @relation(fields: [loteId], references: [id])
+  documento       Documento?         @relation(fields: [documentoId], references: [id])
+  ficha           FichaDigitalizada? @relation(fields: [fichaId], references: [id])
+  paciente        Paciente?          @relation(fields: [pacienteId], references: [id])
 
   @@index([fichaId])
   @@index([pacienteId])

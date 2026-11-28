@@ -7,6 +7,7 @@ import {
 import type { AlterarUsuarioDto } from '../dtos/usuario.dto.js';
 import type { CadastrarFuncionarioDto } from '../dtos/cadastro-funcionario.dto.js';
 import { PerfilUsuario } from '../generated/prisma/enums.js';
+import { motivoAtivo, registrarCadastro } from '../utils/auditoria-cadastro.js';
 import { PrismaService } from './prisma.service.js';
 import { SenhaService } from './senha.service.js';
 
@@ -45,29 +46,46 @@ export class UsuarioService {
 
   /** E-mail ou vínculo repetido são tratados como 409 pelo filtro do Prisma.
    *  A senha é provisória: o funcionário precisa trocá-la no primeiro acesso. */
-  async criar(dto: CadastrarFuncionarioDto) {
+  async criar(dto: CadastrarFuncionarioDto, autorId: number | null) {
     await this.exigirColaborador(dto.colaboradorId);
+    const senhaHash = await this.senhas.gerarHash(dto.senha);
 
-    return this.prisma.usuario.create({
-      data: {
-        nome: dto.nome,
-        email: dto.email,
-        colaboradorId: dto.colaboradorId,
-        perfil: dto.perfil,
-        ativo: true,
-        senhaHash: await this.senhas.gerarHash(dto.senha),
-        trocarSenhaNoProximoLogin: true,
-      },
-      ...USUARIO_PUBLICO,
+    return this.prisma.$transaction(async (tx) => {
+      const usuario = await tx.usuario.create({
+        data: {
+          nome: dto.nome,
+          email: dto.email,
+          colaboradorId: dto.colaboradorId,
+          perfil: dto.perfil,
+          ativo: true,
+          senhaHash,
+          trocarSenhaNoProximoLogin: true,
+        },
+        ...USUARIO_PUBLICO,
+      });
+      await registrarCadastro(tx, autorId, { usuarioAlteradoId: usuario.id }, null, null,
+        `${usuario.nome} <${usuario.email}> (${usuario.perfil})`, 'Cadastro criado');
+      return usuario;
     });
   }
 
-  async alterar(id: number, dto: AlterarUsuarioDto) {
+  /** Um evento na auditoria para cada campo que mudou. */
+  async alterar(id: number, dto: AlterarUsuarioDto, autorId: number | null) {
     await this.exigirColaborador(dto.colaboradorId);
-    return this.prisma.usuario.update({
-      where: { id },
-      data: dto,
-      ...USUARIO_PUBLICO,
+    return this.prisma.$transaction(async (tx) => {
+      const antes = await tx.usuario.findUniqueOrThrow({ where: { id }, ...USUARIO_PUBLICO });
+      const depois = await tx.usuario.update({
+        where: { id },
+        data: dto,
+        ...USUARIO_PUBLICO,
+      });
+      for (const campo of Object.keys(dto) as (keyof AlterarUsuarioDto)[]) {
+        const [anterior, posterior] = [antes[campo], depois[campo]].map((v) => (v === null ? null : String(v)));
+        if (dto[campo] !== undefined && anterior !== posterior) {
+          await registrarCadastro(tx, autorId, { usuarioAlteradoId: id }, campo, anterior, posterior, 'Cadastro alterado');
+        }
+      }
+      return depois;
     });
   }
 
@@ -79,6 +97,7 @@ export class UsuarioService {
     }
     const agora = new Date();
     return this.prisma.$transaction(async (tx) => {
+      const antes = await tx.usuario.findUniqueOrThrow({ where: { id }, select: { ativo: true } });
       const usuario = await tx.usuario.update({
         where: { id },
         data: { ativo },
@@ -96,6 +115,9 @@ export class UsuarioService {
           where: { usuarioId: id, usadoEm: null },
           data: { usadoEm: agora },
         });
+      }
+      if (antes.ativo !== ativo) {
+        await registrarCadastro(tx, gestorId, { usuarioAlteradoId: id }, 'ativo', String(antes.ativo), String(ativo), motivoAtivo(ativo));
       }
       return usuario;
     }, { isolationLevel: 'Serializable' });

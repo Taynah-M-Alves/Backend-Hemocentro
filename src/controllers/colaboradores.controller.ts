@@ -9,54 +9,49 @@ import {
   Patch,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
 import { lerCriarColaboradorDto } from '../dtos/colaborador.dto.js';
-import { SomenteGestorGuard } from '../guards/somente-gestor.guard.js';
+import { lerFiltroAtivo } from '../utils/validacao.js';
+import { UsuarioId } from '../decorators/usuario-id.decorator.js';
 import { ColaboradorService } from '../services/colaborador.service.js';
 
 @Controller('colaboradores')
 export class ColaboradoresController {
   constructor(private readonly colaboradores: ColaboradorService) {}
 
-  /** GET /api/colaboradores?busca=mar — opções ativas para as fichas. */
+  /** GET /api/colaboradores?busca=mar&ativo=true — ativo=true só ativos (select das fichas), false só inativos, sem ele todos. */
   @Get()
-  buscar(@Query('busca') busca?: string) {
-    return this.colaboradores.buscar(busca, true);
+  buscar(@Query('busca') busca?: string, @Query('ativo') ativo?: string) {
+    return this.colaboradores.buscar(busca, lerFiltroAtivo(ativo));
   }
 
   /** GET /api/colaboradores/gerenciamento — ativos e inativos. */
   @Get('gerenciamento')
-  @UseGuards(SomenteGestorGuard)
   listarGerenciamento() {
     return this.colaboradores.listarGerenciamento();
   }
 
   /** POST /api/colaboradores — { nome }. */
   @Post()
-  @UseGuards(SomenteGestorGuard)
-  criar(@Body() body: unknown) {
-    return this.colaboradores.criar(lerCriarColaboradorDto(body));
+  criar(@Body() body: unknown, @UsuarioId() autorId: number) {
+    return this.colaboradores.criar(lerCriarColaboradorDto(body), autorId);
   }
 
   /** PATCH /api/colaboradores/:id — { nome }. */
   @Patch(':id')
-  @UseGuards(SomenteGestorGuard)
-  alterar(@Param('id', ParseIntPipe) id: number, @Body() body: unknown) {
-    return this.colaboradores.alterar(id, lerCriarColaboradorDto(body));
+  alterar(@Param('id', ParseIntPipe) id: number, @Body() body: unknown, @UsuarioId() autorId: number) {
+    return this.colaboradores.alterar(id, lerCriarColaboradorDto(body), autorId);
   }
 
   @Post(':id/inativar')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(SomenteGestorGuard)
-  inativar(@Param('id', ParseIntPipe) id: number) {
-    return this.colaboradores.definirAtivo(id, false);
+  inativar(@Param('id', ParseIntPipe) id: number, @UsuarioId() autorId: number) {
+    return this.colaboradores.definirAtivo(id, false, autorId);
   }
 
   @Post(':id/reativar')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(SomenteGestorGuard)
-  reativar(@Param('id', ParseIntPipe) id: number) {
-    return this.colaboradores.definirAtivo(id, true);
+  reativar(@Param('id', ParseIntPipe) id: number, @UsuarioId() autorId: number) {
+    return this.colaboradores.definirAtivo(id, true, autorId);
   }
 }

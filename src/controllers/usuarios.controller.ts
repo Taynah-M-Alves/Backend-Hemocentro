@@ -32,15 +32,15 @@ export class UsuariosController {
   /** POST /api/usuarios — cria funcionário com senha provisória (troca obrigatória no 1º acesso). */
   @UseGuards(SomenteGestorGuard)
   @Post()
-  criar(@Body() body: unknown) {
-    return this.usuarios.criar(lerCadastrarFuncionarioDto(body));
+  criar(@Body() body: unknown, @UsuarioId() gestorId: number) {
+    return this.usuarios.criar(lerCadastrarFuncionarioDto(body), gestorId);
   }
 
   /** PATCH /api/usuarios/:id — nome, colaboradorId e/ou trocarSenhaNoProximoLogin */
   @UseGuards(SomenteGestorGuard)
   @Patch(':id')
-  alterar(@Param('id', ParseIntPipe) id: number, @Body() body: unknown) {
-    return this.usuarios.alterar(id, lerAlterarUsuarioDto(body));
+  alterar(@Param('id', ParseIntPipe) id: number, @Body() body: unknown, @UsuarioId() gestorId: number) {
+    return this.usuarios.alterar(id, lerAlterarUsuarioDto(body), gestorId);
   }
 
   /** POST /api/usuarios/:id/inativar — sessão e CSRF checados pelo guard global */

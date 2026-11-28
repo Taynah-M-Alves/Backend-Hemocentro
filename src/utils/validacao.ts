@@ -55,6 +55,15 @@ export function booleanoOpcional(c: Corpo, campo: string): boolean | undefined {
   return valor;
 }
 
+/** Query ?ativo=true|false; ausente = sem filtro (todos). */
+export function lerFiltroAtivo(valor?: string): boolean | undefined {
+  if (valor === undefined) return undefined;
+  if (valor !== 'true' && valor !== 'false') {
+    throw new BadRequestException('"ativo" precisa ser true ou false.');
+  }
+  return valor === 'true';
+}
+
 export function uuidOpcional(c: Corpo, campo: string): string | undefined {
   const valor = c[campo];
   if (valor === undefined || valor === null) return undefined;

@@ -130,7 +130,7 @@ for (const tipo of ['instituicoes', 'colaboradores'] as const) {
         : lerCriarColaboradorDto({ nome: valor });
     const listarAtivos = () =>
       tipo === 'instituicoes'
-        ? instituicoes.listar()
+        ? instituicoes.listar(true)
         : colaboradores.buscar(undefined, true);
     const registros = (valor: string) => cliente!.$queryRaw<
       { quantidade: number }[]
@@ -142,35 +142,35 @@ for (const tipo of ['instituicoes', 'colaboradores'] as const) {
     `;
 
     it('cria e edita mantendo o ID', async () => {
-      const salvo = await servico().criar(dados(nome('Criacao')));
+      const salvo = await servico().criar(dados(nome('Criacao')), null);
       expect(salvo.ativo).toBe(true);
-      const alterado = await servico().alterar(salvo.id, dados(nome('Edicao')));
+      const alterado = await servico().alterar(salvo.id, dados(nome('Edicao')), null);
       expect(alterado.id).toBe(salvo.id);
       expect(alterado.nome).toBe(dados(nome('Edicao')).nome);
       const semTrocaDeId = await servico().alterar(
         salvo.id,
         dados(nome('Edicao').toUpperCase()),
-      );
+      null);
       expect(semTrocaDeId.id).toBe(salvo.id);
     });
 
     it('recusa duplicidade sem diferenciar acentos e maiusculas, inclusive inativo', async () => {
-      const salvo = await servico().criar(dados(nome('São Áureo')));
+      const salvo = await servico().criar(dados(nome('São Áureo')), null);
       await expect(
-        servico().criar(dados(nome('SAO AUREO'))),
+        servico().criar(dados(nome('SAO AUREO')), null),
       ).rejects.toBeInstanceOf(ConflictException);
-      await servico().definirAtivo(salvo.id, false);
+      await servico().definirAtivo(salvo.id, false, null);
       await expect(
-        servico().criar(dados(nome('sao aureo'))),
+        servico().criar(dados(nome('sao aureo')), null),
       ).rejects.toBeInstanceOf(ConflictException);
       expect((await registros(nome('sao aureo')))[0].quantidade).toBe(1);
     });
 
     it('recusa edicao para nome de outro registro e preserva o nome original', async () => {
-      await servico().criar(dados(nome('Destino Ocupado')));
-      const outro = await servico().criar(dados(nome('Nome Original')));
+      await servico().criar(dados(nome('Destino Ocupado')), null);
+      const outro = await servico().criar(dados(nome('Nome Original')), null);
       await expect(
-        servico().alterar(outro.id, dados(nome('Destino Ocupado'))),
+        servico().alterar(outro.id, dados(nome('Destino Ocupado')), null),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(
         (await servico().listarGerenciamento()).find((r) => r.id === outro.id)
@@ -179,15 +179,15 @@ for (const tipo of ['instituicoes', 'colaboradores'] as const) {
     });
 
     it('inativa e reativa: sai das opcoes, permanece no gerenciamento e conserva ID', async () => {
-      const salvo = await servico().criar(dados(nome('Situacao')));
+      const salvo = await servico().criar(dados(nome('Situacao')), null);
       expect((await listarAtivos()).some((r) => r.id === salvo.id)).toBe(true);
-      await servico().definirAtivo(salvo.id, false);
+      await servico().definirAtivo(salvo.id, false, null);
       expect((await listarAtivos()).some((r) => r.id === salvo.id)).toBe(false);
       expect(
         (await servico().listarGerenciamento()).find((r) => r.id === salvo.id)
           ?.ativo,
       ).toBe(false);
-      const reativado = await servico().definirAtivo(salvo.id, true);
+      const reativado = await servico().definirAtivo(salvo.id, true, null);
       expect(reativado.id).toBe(salvo.id);
       expect((await listarAtivos()).some((r) => r.id === salvo.id)).toBe(true);
     });
@@ -195,7 +195,7 @@ for (const tipo of ['instituicoes', 'colaboradores'] as const) {
     it('nao cria duplicatas em requisicoes simultaneas', async () => {
       const valor = nome('Concorrencia');
       const resultados = await Promise.allSettled(
-        Array.from({ length: 6 }, () => servico().criar(dados(valor))),
+        Array.from({ length: 6 }, () => servico().criar(dados(valor), null)),
       );
       expect(resultados.filter((r) => r.status === 'fulfilled')).toHaveLength(
         1,
@@ -205,10 +205,10 @@ for (const tipo of ['instituicoes', 'colaboradores'] as const) {
 
     it('reporta registro inexistente na edicao e na alteracao de situacao', async () => {
       await expect(
-        servico().alterar(2147483647, dados(nome('Inexistente'))),
+        servico().alterar(2147483647, dados(nome('Inexistente')), null),
       ).rejects.toMatchObject({ code: 'P2025' });
       await expect(
-        servico().definirAtivo(2147483647, false),
+        servico().definirAtivo(2147483647, false, null),
       ).rejects.toMatchObject({ code: 'P2025' });
     });
   });
@@ -217,10 +217,10 @@ for (const tipo of ['instituicoes', 'colaboradores'] as const) {
 it('preserva vinculos de transfusao e conta de acesso ao inativar os cadastros auxiliares', async () => {
   const unidade = await instituicoes.criar({
     nome: 'Hospital Vinculado Teste',
-  });
+  }, null);
   const profissional = await colaboradores.criar({
     nome: 'Profissional Vinculado Teste',
-  });
+  }, null);
   const paciente = await cliente!.paciente.create({
     data: { nome: 'Paciente Ficticio de Teste' },
   });
@@ -245,8 +245,8 @@ it('preserva vinculos de transfusao e conta de acesso ao inativar os cadastros a
       responsavelLiberacaoId: profissional.id,
     },
   });
-  await instituicoes.definirAtivo(unidade.id, false);
-  await colaboradores.definirAtivo(profissional.id, false);
+  await instituicoes.definirAtivo(unidade.id, false, null);
+  await colaboradores.definirAtivo(profissional.id, false, null);
   const persistido = await cliente!.fichaTransfusional.findUniqueOrThrow({
     where: { id: transfusao.id },
     include: { instituicaoDestino: true, responsavelLiberacao: true },
@@ -266,7 +266,7 @@ it('gerenciamento de colaboradores nao omite registros acima de 20', async () =>
   const ids: number[] = [];
   for (let i = 0; i < 23; i++) {
     ids.push(
-      (await colaboradores.criar({ nome: `Profissional Listagem ${i}` })).id,
+      (await colaboradores.criar({ nome: `Profissional Listagem ${i}` }, null)).id,
     );
   }
   const listados = await colaboradores.listarGerenciamento();
@@ -274,16 +274,16 @@ it('gerenciamento de colaboradores nao omite registros acima de 20', async () =>
 });
 
 it('busca de colaboradores considera acentos e trata curingas como texto literal', async () => {
-  const acentuado = await colaboradores.criar({ nome: 'Márcia da Busca' });
+  const acentuado = await colaboradores.criar({ nome: 'Márcia da Busca' }, null);
   const literal = await colaboradores.criar({
     nome: 'Profissional 100%_Literal',
-  });
+  }, null);
   expect(
     (await colaboradores.buscar('marcia', true)).map((r) => r.id),
   ).toContain(acentuado.id);
   expect((await colaboradores.buscar('%_', true)).map((r) => r.id)).toEqual([
     literal.id,
   ]);
-  await colaboradores.definirAtivo(acentuado.id, false);
+  await colaboradores.definirAtivo(acentuado.id, false, null);
   expect(await colaboradores.buscar('marcia', true)).toEqual([]);
 });

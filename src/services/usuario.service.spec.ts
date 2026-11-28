@@ -8,12 +8,15 @@ describe('UsuarioService — cadastro de funcionário', () => {
   const senhas = { gerarHash } as unknown as SenhaService;
 
   it('usa o perfil do DTO, fixa estado inicial, guarda só o hash e exige troca no primeiro acesso', async () => {
-    const criar = vi.fn().mockResolvedValue({ id: 2 });
+    const criar = vi.fn().mockResolvedValue({ id: 2, nome: 'Funcionária de teste', email: 'funcionaria@example.invalid', perfil: 'GESTOR' });
+    const registrarEvento = vi.fn();
 
     const prisma = {
       usuario: {
         create: criar,
       },
+      eventoAuditoria: { create: registrarEvento },
+      $transaction: (fn: (tx: unknown) => unknown) => fn(prisma),
     } as unknown as PrismaService;
 
     const service = new UsuarioService(prisma, senhas);
@@ -29,7 +32,7 @@ describe('UsuarioService — cadastro de funcionário', () => {
       senha: 'Provisoria#123',
     } as unknown as CadastrarFuncionarioDto;
 
-    await service.criar(dados);
+    await service.criar(dados, 1);
 
     expect(criar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -49,6 +52,11 @@ describe('UsuarioService — cadastro de funcionário', () => {
 
     expect(gerarHash).toHaveBeenCalledWith('Provisoria#123');
     expect(consulta.select).not.toHaveProperty('senhaHash');
+    // Auditoria: quem criou e o novo cadastro, nunca a senha
+    expect(registrarEvento).toHaveBeenCalledWith({
+      data: expect.objectContaining({ tipo: 'CADASTRO_ALTERADO', usuarioId: 1, usuarioAlteradoId: 2, campo: null }),
+    });
+    expect(JSON.stringify(registrarEvento.mock.calls)).not.toContain('Provisoria');
   });
 
   it('não cria conta vinculada a colaborador inexistente', async () => {
@@ -73,7 +81,7 @@ describe('UsuarioService — cadastro de funcionário', () => {
         colaboradorId: 999,
         senha: 'Provisoria#123',
         perfil: 'COLABORADOR',
-      }),
+      }, 1),
     ).rejects.toThrow('Colaborador 999 não está cadastrado.');
 
     expect(criar).not.toHaveBeenCalled();

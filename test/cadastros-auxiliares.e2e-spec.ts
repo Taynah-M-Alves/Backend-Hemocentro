@@ -92,28 +92,28 @@ describe('Permissoes HTTP dos cadastros auxiliares', () => {
         caminho: base,
         status: 201,
         operacao: 'criar',
-        argumentos: [{ nome: 'Cadastro Teste' }],
+        argumentos: [{ nome: 'Cadastro Teste' }, 1],
       },
       {
         metodo: 'patch',
         caminho: `${base}/7`,
         status: 200,
         operacao: 'alterar',
-        argumentos: [7, { nome: 'Cadastro Teste' }],
+        argumentos: [7, { nome: 'Cadastro Teste' }, 1],
       },
       {
         metodo: 'post',
         caminho: `${base}/7/inativar`,
         status: 200,
         operacao: 'definirAtivo',
-        argumentos: [7, false],
+        argumentos: [7, false, 1],
       },
       {
         metodo: 'post',
         caminho: `${base}/7/reativar`,
         status: 200,
         operacao: 'definirAtivo',
-        argumentos: [7, true],
+        argumentos: [7, true, 1],
       },
     ] as const;
 
@@ -126,12 +126,24 @@ describe('Permissoes HTTP dos cadastros auxiliares', () => {
             .set('Cookie', cookie(token))
             .expect(200);
           if (recurso === 'colaboradores') {
-            expect(servico.buscar).toHaveBeenCalledWith(undefined, true);
+            expect(servico.buscar).toHaveBeenCalledWith(undefined, undefined);
           } else {
-            expect(servico.listar).toHaveBeenCalledWith();
+            expect(servico.listar).toHaveBeenCalledWith(undefined);
           }
         },
       );
+
+      it.each([['true', true], ['false', false]] as const)('filtra com ?ativo=%s', async (texto, valor) => {
+        await request(app.getHttpServer())
+          .get(`${base}?ativo=${texto}`)
+          .set('Cookie', cookie(COLABORADOR))
+          .expect(200);
+        if (recurso === 'colaboradores') expect(servico.buscar).toHaveBeenCalledWith(undefined, valor);
+        else expect(servico.listar).toHaveBeenCalledWith(valor);
+      });
+
+      it('recusa ?ativo invalido', () =>
+        request(app.getHttpServer()).get(`${base}?ativo=talvez`).set('Cookie', cookie(COLABORADOR)).expect(400));
 
       it('exige sessao para consultar opcoes', async () => {
         await request(app.getHttpServer()).get(base).expect(401);
@@ -149,13 +161,15 @@ describe('Permissoes HTTP dos cadastros auxiliares', () => {
           expect(servico[rota.operacao]).not.toHaveBeenCalled();
         });
 
-        it(`bloqueia colaborador com CSRF valido em ${descricao}`, async () => {
+        it(`permite colaborador em ${descricao}`, async () => {
           await chamada()
             .set('Cookie', cookie(COLABORADOR))
             .set('X-CSRF-Token', CSRF)
             .send({ nome: 'Cadastro Teste' })
-            .expect(403);
-          expect(servico[rota.operacao]).not.toHaveBeenCalled();
+            .expect(rota.status);
+          // O último argumento é o autor gravado na auditoria: o colaborador (id 2)
+          const argumentos = rota.argumentos.length ? [...rota.argumentos.slice(0, -1), 2] : [];
+          expect(servico[rota.operacao]).toHaveBeenCalledExactlyOnceWith(...argumentos);
         });
 
         it(`permite gestor em ${descricao}`, async () => {

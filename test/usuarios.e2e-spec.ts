@@ -106,7 +106,7 @@ describe('Cadastro pelo gestor (e2e)', () => {
       ...cadastro,
       colaboradorId: undefined,
       perfil: 'COLABORADOR',
-    });
+    }, 1);
   });
 
   it('permite que gestor cadastre outro gestor (201)', async () => {
@@ -117,7 +117,7 @@ describe('Cadastro pelo gestor (e2e)', () => {
       .send({ ...cadastro, perfil: 'GESTOR' })
       .expect(201);
 
-    expect(criar).toHaveBeenCalledWith({ ...cadastro, colaboradorId: undefined, perfil: 'GESTOR' });
+    expect(criar).toHaveBeenCalledWith({ ...cadastro, colaboradorId: undefined, perfil: 'GESTOR' }, 1);
   });
 
   it('recusa cadastro sem senha (400)', async () => {
@@ -181,7 +181,7 @@ describe('Cadastro pelo gestor (e2e)', () => {
       nome: undefined,
       colaboradorId: undefined,
       trocarSenhaNoProximoLogin: true,
-    });
+    }, 1);
   });
 
   it('recusa trocarSenhaNoProximoLogin que não seja booleano (400)', () =>
