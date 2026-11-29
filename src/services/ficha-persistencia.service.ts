@@ -18,8 +18,12 @@ export interface ResultadoGravacao {
   /** Linhas não gravadas ou gravadas sem algum dado, para conferência */
   avisos: string[];
   /** Campos do paciente já cadastrado que a aprovação trocou (vão para a auditoria) */
-  pacienteAlterado: { campo: string; anterior: string | null; posterior: string | null }[];
+  pacienteAlterado: Alteracao[];
+  /** Campos de transfusões já gravadas que a revisão corrigiu (campo = "<nº da doação>.<campo>") */
+  transfusoesAlteradas: Alteracao[];
 }
+
+type Alteracao = { campo: string; anterior: string | null; posterior: string | null };
 
 /** Campos que a tela de revisão compara com o cadastro: o valor escolhido na revisão substitui o do banco. */
 const CAMPOS_DA_REVISAO = new Set([
@@ -84,6 +88,7 @@ export class FichaPersistenciaService {
     pacienteExistenteId: string | null,
   ): Promise<ResultadoGravacao> {
     const avisos: string[] = [];
+    const transfusoesAlteradas: Alteracao[] = [];
     const { id: pacienteId, criado, alterados } = await this.salvarPaciente(
       tx,
       ficha.paciente,
@@ -103,7 +108,7 @@ export class FichaPersistenciaService {
     };
 
     for (const [i, t] of ficha.transfusoes.entries()) {
-      if (await this.salvarTransfusao(tx, origem, t, `Transfusão ${i + 1}`, avisos))
+      if (await this.salvarTransfusao(tx, origem, t, `Transfusão ${i + 1}`, avisos, transfusoesAlteradas))
         resumo.transfusoesCriadas++;
       else resumo.transfusoesIgnoradas++;
     }
@@ -118,7 +123,7 @@ export class FichaPersistenciaService {
       else resumo.kitsIgnorados++;
     }
 
-    return { resumo, avisos, pacienteAlterado: alterados };
+    return { resumo, avisos, pacienteAlterado: alterados, transfusoesAlteradas };
   }
 
   // ── Paciente ──────────────────────────────────────────────────────────────
@@ -177,6 +182,7 @@ export class FichaPersistenciaService {
     t: TransfusaoExtraida,
     rotulo: string,
     avisos: string[],
+    alteradas: Alteracao[],
   ): Promise<boolean> {
     const { dataEnvio, tipoHemocomponente, numeroDoacao, grsRhd, volMl, testesPai, provaCruzada } = t;
     if (
@@ -189,28 +195,59 @@ export class FichaPersistenciaService {
       return false;
     }
 
-    // O número da doação é único: se já existe, a linha já foi gravada antes
-    if (await tx.fichaTransfusional.findUnique({ where: { numeroDoacao } })) {
-      avisos.push(`${rotulo} (doação ${numeroDoacao}) já estava no banco.`);
+    const dados = {
+      dataEnvio: paraData(dataEnvio),
+      tipoHemocomponente,
+      grsRhd,
+      volMl,
+      testesPai,
+      provaCruzada,
+      cidadeDestinoId: await this.idCidade(tx, t.cidadeDestino, t.ufDestino),
+      responsavelLiberacaoId: await this.idColaborador(tx, t.responsavelLiberacao),
+      instituicaoDestinoId: await this.idInstituicao(tx, t.instituicaoDestino),
+    };
+
+    // O número da doação é único: se já existe, a linha já foi gravada antes.
+    // Sendo do mesmo paciente, a revisão pode ter corrigido a linha: grava o que mudou (vazio não apaga).
+    const existente = await tx.fichaTransfusional.findUnique({
+      where: { numeroDoacao },
+      include: {
+        cidadeDestino: { include: { estados: { select: { uf: true } } } },
+        responsavelLiberacao: true,
+        instituicaoDestino: true,
+      },
+    });
+    if (existente) {
+      const mudancas = existente.pacienteId !== origem.pacienteId ? [] : Object.entries(dados).filter(
+        ([campo, valor]) => valor !== null && comoTexto(valor) !== comoTexto(existente[campo as keyof typeof dados]),
+      );
+      if (!mudancas.length) {
+        avisos.push(`${rotulo} (doação ${numeroDoacao}) já estava no banco.`);
+        return false;
+      }
+      await tx.fichaTransfusional.update({ where: { id: existente.id }, data: Object.fromEntries(mudancas) });
+      // Nas referências, a auditoria guarda o nome, não o id
+      const nomes: Record<string, [string | null, string | null]> = {
+        cidadeDestinoId: [nomeMunicipio(existente.cidadeDestino), [t.cidadeDestino, t.ufDestino].filter(Boolean).join(' / ')],
+        responsavelLiberacaoId: [existente.responsavelLiberacao?.nome ?? null, t.responsavelLiberacao],
+        instituicaoDestinoId: [existente.instituicaoDestino?.nome ?? null, t.instituicaoDestino],
+      };
+      alteradas.push(...mudancas.map(([campo, valor]) => {
+        const [anterior, posterior] = nomes[campo] ?? [comoTexto(existente[campo as keyof typeof dados]), comoTexto(valor)];
+        return { campo: `${numeroDoacao}.${campo.replace(/Id$/, '')}`, anterior, posterior };
+      }));
+      avisos.push(`${rotulo} (doação ${numeroDoacao}) já estava no banco e foi corrigida.`);
       return false;
     }
 
     await tx.fichaTransfusional.create({
       data: {
         ...origem,
-        dataEnvio: paraData(dataEnvio),
-        tipoHemocomponente,
+        ...dados,
         numeroDoacao,
         numeroServico: t.numeroServico,
         tracejador: t.tracejador,
-        grsRhd,
-        volMl,
-        testesPai,
-        provaCruzada,
         pagina: t.pagina,
-        cidadeDestinoId: await this.idCidade(tx, t.cidadeDestino, t.ufDestino),
-        responsavelLiberacaoId: await this.idColaborador(tx, t.responsavelLiberacao),
-        instituicaoDestinoId: await this.idInstituicao(tx, t.instituicaoDestino),
       },
     });
     return true;

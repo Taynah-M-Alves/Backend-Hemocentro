@@ -431,6 +431,15 @@ export class FichaService {
               valorPosterior: m.posterior,
               justificativa: 'Cadastro do paciente atualizado na aprovação',
             })),
+            // Transfusão que já estava no prontuário, corrigida na revisão
+            ...gravacao.transfusoesAlteradas.map((m) => ({
+              tipo: 'CAMPO_EDITADO' as const,
+              ...alvo,
+              campo: `transfusao.${m.campo}`,
+              valorAnterior: m.anterior,
+              valorPosterior: m.posterior,
+              justificativa: 'Transfusão do prontuário corrigida na aprovação',
+            })),
           ],
         });
         return gravacao;
