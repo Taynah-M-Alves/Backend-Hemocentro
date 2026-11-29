@@ -35,11 +35,8 @@ const CAMPOS_DA_REVISAO = new Set([
 const comoTexto = (v: unknown) =>
   v === null || v === undefined ? null : v instanceof Date ? dataSemHora(v) : String(v);
 
-/** Paciente com nome e nascimento já conferidos (exigirIdentificacao). */
-type PacienteIdentificado = PacienteExtraido & {
-  nome: string;
-  dataNascimento: string;
-};
+/** Paciente com o nome já conferido (exigirIdentificacao); a data de nascimento pode faltar. */
+type PacienteIdentificado = PacienteExtraido & { nome: string };
 
 /** Cidade ou colaborador citado na ficha; `rotulo` diz o campo em texto para quem revisa. */
 type Referencia =
@@ -142,7 +139,7 @@ export class FichaPersistenciaService {
     const { municipio, ufMunicipio, ...campos } = p;
     const dados = {
       ...campos,
-      dataNascimento: paraData(p.dataNascimento),
+      dataNascimento: p.dataNascimento ? paraData(p.dataNascimento) : null,
       municipioId: await this.idCidade(tx, municipio, ufMunicipio),
     };
 

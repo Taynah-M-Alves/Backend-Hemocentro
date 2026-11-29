@@ -135,9 +135,12 @@ describe('sanitizarFicha', () => {
     };
     const ficha = sanitizarFicha(leituraRuim);
     expect(ficha.paciente).toMatchObject({ nome: null, dataNascimento: null, nomeMae: null });
-    expect(() => exigirIdentificacao(ficha)).toThrow(
-      /nome do paciente e data de nascimento/,
-    );
+    expect(() => exigirIdentificacao(ficha)).toThrow(/nome do paciente/);
+  });
+
+  it('aprova sem data de nascimento', () => {
+    const ficha = sanitizarFicha({ paciente: { nome: 'Maria da Silva' } });
+    expect(() => exigirIdentificacao(ficha)).not.toThrow();
   });
 
   it('distingue NR (não realizado) de campo vazio ou ilegível', () => {

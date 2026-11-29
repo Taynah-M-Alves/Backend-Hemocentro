@@ -18,7 +18,7 @@ import type {
 export interface PacienteExtraido {
   /** Obrigatório para aprovar: sem nome não dá para identificar o paciente */
   nome: string | null;
-  /** Obrigatório para aprovar: junto com o nome, identifica o paciente sem prontuário */
+  /** Opcional: ajuda a identificar o paciente sem prontuário */
   dataNascimento: string | null;
   nomeSocial: string | null;
   prontuario: number | null;

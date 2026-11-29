@@ -46,14 +46,9 @@ export function sanitizarFicha(bruto: unknown): FichaExtraida {
  * Usado na aprovação (vira 422). Na leitura a ficha segue para revisão mesmo sem esses dados.
  */
 export function exigirIdentificacao(ficha: FichaExtraida): void {
-  const faltando = [
-    !ficha.paciente.nome && 'nome do paciente',
-    !ficha.paciente.dataNascimento && 'data de nascimento',
-  ].filter(Boolean);
-  if (faltando.length) {
-    throw new Error(
-      `Não foi possível ler com segurança: ${faltando.join(' e ')}.`,
-    );
+  // A data de nascimento é opcional: muitas fichas antigas não trazem
+  if (!ficha.paciente.nome) {
+    throw new Error('Não foi possível ler com segurança: nome do paciente.');
   }
 }
 

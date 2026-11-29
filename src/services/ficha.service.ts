@@ -384,7 +384,7 @@ export class FichaService {
       throw new UnprocessableEntityException(`${invalidas.join(' ')} Corrija antes de aprovar.`);
     }
     const identificado = dados as FichaExtraida & {
-      paciente: { nome: string; dataNascimento: string };
+      paciente: { nome: string };
     };
     const { prontuario } = dados.paciente;
     if (!dto.pacienteId && prontuario) {
