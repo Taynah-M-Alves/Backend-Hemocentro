@@ -93,7 +93,8 @@ export function dataIso(v: unknown): string | null {
 
 function sanitizarPaciente(p: Obj): PacienteExtraido {
   return {
-    nome: nomePessoa(p.nome),
+    // Nome do paciente sempre em maiúsculas: só a caixa diferente não vira alteração
+    nome: nomePessoa(p.nome)?.toLocaleUpperCase('pt-BR') ?? null,
     dataNascimento: dataIso(p.dataNascimento),
     nomeSocial: texto(p.nomeSocial),
     prontuario: inteiro(p.prontuario),

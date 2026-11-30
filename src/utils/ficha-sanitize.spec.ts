@@ -48,7 +48,7 @@ describe('sanitizarFicha', () => {
   it('converte a resposta da IA para os tipos do banco', () => {
     const ficha = sanitizarFicha(respostaIa);
 
-    expect(ficha.paciente.nome).toBe('Fulana Vidal');
+    expect(ficha.paciente.nome).toBe('FULANA VIDAL');
     expect(ficha.paciente.prontuario).toBe(8934);
     expect(ficha.transfusoes[0]).toMatchObject({
       dataEnvio: '2026-05-05', // dd/mm/aaaa → aaaa-mm-dd
