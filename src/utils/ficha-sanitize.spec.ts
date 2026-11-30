@@ -138,6 +138,11 @@ describe('sanitizarFicha', () => {
     expect(() => exigirIdentificacao(ficha)).toThrow(/nome do paciente/);
   });
 
+  it('grava o nome do paciente em maiúsculas', () => {
+    const ficha = sanitizarFicha({ paciente: { nome: 'Ana Caroline Tolentino Faria' } });
+    expect(ficha.paciente.nome).toBe('ANA CAROLINE TOLENTINO FARIA');
+  });
+
   it('aprova sem data de nascimento', () => {
     const ficha = sanitizarFicha({ paciente: { nome: 'Maria da Silva' } });
     expect(() => exigirIdentificacao(ficha)).not.toThrow();
@@ -153,6 +158,17 @@ describe('sanitizarFicha', () => {
     expect(ficha.transfusoes[0]).toMatchObject({ testesPai: 'NAO_REALIZADO', provaCruzada: null });
     expect(ficha.transfusoes[1]).toMatchObject({ testesPai: 'NAO_REALIZADO', provaCruzada: null });
     expect(camposFaltandoNaTransfusao(ficha.transfusoes[0])).toContain('prova cruzada');
+  });
+
+  it('lê a escala W e 1+ a 4+ nos testes (menos prova cruzada)', () => {
+    const lidos = ['W', 'Positivo fraco', '1+', 'Positivo 3+', 'POSITIVO_4', 'Positivo', '0', 'NR', '3', '5+'];
+    const ficha = sanitizarFicha({ transfusoes: lidos.map((testesPai) => ({ testesPai })) });
+    expect(ficha.transfusoes.map((t) => t.testesPai)).toEqual([
+      'POSITIVO_W', 'POSITIVO_W', 'POSITIVO_1', 'POSITIVO_3', 'POSITIVO_4', 'POSITIVO', 'NEGATIVO', 'NAO_REALIZADO', null, null,
+    ]);
+    const pesquisa = sanitizarFicha({ pesquisas: [{ pai: '2+', tad: 'w', autocontrole: '4+', dcScreening: '1+' }] }).pesquisas[0];
+    expect(pesquisa).toMatchObject({ pai: 'POSITIVO_2', tad: 'POSITIVO_W', autocontrole: 'POSITIVO_4', dcScreening: 'POSITIVO_1' });
+    expect(sanitizarFicha({ transfusoes: [{ provaCruzada: '3+' }] }).transfusoes[0].provaCruzada).toBeNull();
   });
 
   it('lê a prova cruzada sem aceitar positivo/negativo', () => {

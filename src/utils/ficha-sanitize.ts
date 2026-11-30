@@ -156,6 +156,7 @@ function sanitizarPesquisa(p: Obj): PesquisaExtraida {
     observacao: texto(p.observacao),
     amostra: texto(p.amostra, 50),
     metodologia: texto(p.metodologia, 100),
+    solicitante: texto(p.solicitante),
     responsavel: texto(p.responsavel),
     fenotipagem: lista(p.fenotipagem).flatMap((f) => {
       const antigeno = texto(f.antigeno, 10);
@@ -185,14 +186,15 @@ function sanitizarKit(k: Obj): KitExtraido {
     dataPesquisa: dataIso(k.dataPesquisa ?? k.data),
     gs: grupoAbo(k.gs),
     rh: rh(k.rh),
-    tad: texto(k.tad, 50),
-    pai: texto(k.pai, 50),
+    tad: resultadoTeste(k.tad),
+    pai: resultadoTeste(k.pai),
     autocontroleLissCoombs: texto(k.autocontroleLissCoombs, 5),
     autocontroleEnzima: texto(k.autocontroleEnzima, 5),
     autocontroleFrio: texto(k.autocontroleFrio, 5),
     interpretacao: texto(k.interpretacao),
     tecnica: texto(k.tecnica, 100),
     observacao: texto(k.observacao),
+    lote: texto(k.lote, 50),
     resultados: lista(k.resultados).flatMap((r) => {
       const celula = inteiro(r.celula);
       return celula === null
@@ -275,14 +277,27 @@ function nomePessoa(v: unknown): string | null {
   return valido ? nome : null;
 }
 
+const ESCALA: Record<string, ResultadoTeste> = {
+  '1': ResultadoTeste.POSITIVO_1,
+  '2': ResultadoTeste.POSITIVO_2,
+  '3': ResultadoTeste.POSITIVO_3,
+  '4': ResultadoTeste.POSITIVO_4,
+};
+
 /**
- * "Positivo"/"POS" → POSITIVO, "Negativo"/"NEG" → NEGATIVO, "NR"/"Não realizado" → NAO_REALIZADO.
+ * Escala: "W"/"fraco" → POSITIVO_W, "3+"/"Positivo 3+"/"POSITIVO_3" → POSITIVO_3 (1+ a 4+).
+ * "Positivo" sem grau → POSITIVO; "Negativo"/"NEG"/"0" → NEGATIVO; "NR"/"Não realizado" → NAO_REALIZADO.
  * Vazio ou ilegível fica null: NR está escrito no papel, null é a falta de leitura.
  */
 function resultadoTeste(v: unknown): ResultadoTeste | null {
-  const valor = normalizado(v);
-  if (valor.startsWith('POS')) return ResultadoTeste.POSITIVO;
-  if (valor.startsWith('NEG')) return ResultadoTeste.NEGATIVO;
+  const valor = normalizado(v).replace(/[\s_()]/g, '');
+  const grau = valor.replace(/^POS(ITIVO)?/, '');
+  // Número só vale como grau com "+" ou depois de "positivo": "3" sozinho fica ilegível
+  const escala = /^([1-4])\+?$/.exec(grau);
+  if (escala && (grau !== valor || grau.endsWith('+'))) return ESCALA[escala[1]];
+  if (/^(W|WEAK|FRACO)$/.test(grau)) return ResultadoTeste.POSITIVO_W;
+  if (valor.startsWith('POS') || valor === '+') return ResultadoTeste.POSITIVO;
+  if (valor.startsWith('NEG') || valor === '0' || valor === '-') return ResultadoTeste.NEGATIVO;
   if (valor === 'NR' || /^NAO.?REALIZ/.test(valor)) return ResultadoTeste.NAO_REALIZADO;
   return null;
 }

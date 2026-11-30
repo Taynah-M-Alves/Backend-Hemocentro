@@ -248,6 +248,7 @@ model PesquisaAnticorpos {
   observacao     String?         @db.VarChar(255)
   amostra        String?         @db.VarChar(50) // ex.: EDTA
   metodologia    String?         @db.VarChar(100) // ex.: Gel/Centrifugação
+  solicitante    String?         @db.VarChar(255) // "SOLICITANTE" escrito na ficha (texto livre)
 
   pacienteId String   @map("paciente_id") @db.Uuid
   paciente   Paciente @relation(fields: [pacienteId], references: [id], onDelete: Cascade)
@@ -309,6 +310,7 @@ model KitId {
   interpretacao          String?   @db.VarChar(255) // ex.: Anti-c pequeno
   tecnica                String?   @db.VarChar(100) // "Técnica utilizada" (DiaPanel)
   observacao             String?   @db.VarChar(255) // "Observação" (DiaCell)
+  lote                   String?   @db.VarChar(50) // "Lote do kit"
 
   pacienteId String   @map("paciente_id") @db.Uuid
   paciente   Paciente @relation(fields: [pacienteId], references: [id], onDelete: Cascade)

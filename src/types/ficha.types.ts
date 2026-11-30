@@ -70,6 +70,7 @@ export interface PesquisaExtraida {
   observacao: string | null;
   amostra: string | null;
   metodologia: string | null;
+  solicitante: string | null;
   responsavel: string | null;
   fenotipagem: { antigeno: string; resultado: string }[];
   anticorpos: AnticorpoExtraido[];
@@ -98,6 +99,7 @@ export interface KitExtraido {
   interpretacao: string | null;
   tecnica: string | null;
   observacao: string | null;
+  lote: string | null;
   resultados: {
     celula: number;
     lissCoombs: string | null;
