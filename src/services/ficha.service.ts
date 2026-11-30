@@ -28,7 +28,7 @@ import {
 import { gravarCaminho, lerCaminho, partesDoCaminho } from '../utils/caminho.js';
 import { codigoFicha, codigoLote, dataSemHora, paraData } from '../utils/formatos.js';
 import { paginado } from '../utils/paginacao.js';
-import { FichaPersistenciaService } from './ficha-persistencia.service.js';
+import { FichaPersistenciaService, type ResultadoGravacao } from './ficha-persistencia.service.js';
 import { PacienteService } from './paciente.service.js';
 import { PrismaService } from './prisma.service.js';
 import { UsuarioService } from './usuario.service.js';
@@ -37,6 +37,9 @@ type Alerta =
   | 'NASCIMENTO_AUSENTE'
   | 'CAMPOS_OBRIGATORIOS_AUSENTES'
   | 'POSSIVEL_DUPLICIDADE';
+
+/** Erro de mentira que desfaz a transação da prévia do aprovar. */
+const DESFAZER = Symbol('desfazer');
 
 const DETALHE = {
   documento: true,
@@ -364,41 +367,7 @@ export class FichaService {
    * Com pacienteId, liga a ficha a esse paciente; sem ele, cria um paciente novo.
    */
   async aprovar(id: number, usuarioId: number, dto: AprovarFichaDto) {
-    const usuario = await this.usuarios.exigirAtivo(usuarioId);
-    const ficha = await this.carregar(id);
-    exigirRevisor(ficha, usuarioId);
-
-    const dados = sanitizarFicha(ficha.dadosExtraidos);
-    try {
-      exigirIdentificacao(dados);
-    } catch (err) {
-      throw new UnprocessableEntityException(`${mensagemDeErro(err)} Corrija antes de aprovar.`);
-    }
-    const invalidas = [
-      ...dados.transfusoes.flatMap((t, i) =>
-        t.cidadeDestino ? [] : [`Informe a cidade de destino da ${i + 1}ª transfusão.`],
-      ),
-      ...(await this.persistencia.referenciasInvalidas(this.prisma, dados)),
-    ];
-    if (invalidas.length) {
-      throw new UnprocessableEntityException(`${invalidas.join(' ')} Corrija antes de aprovar.`);
-    }
-    const identificado = dados as FichaExtraida & {
-      paciente: { nome: string };
-    };
-    const { prontuario } = dados.paciente;
-    if (!dto.pacienteId && prontuario) {
-      const existente = await this.prisma.paciente.findUnique({ where: { prontuario } });
-      if (existente) {
-        // pacienteId fora do texto: a tela usa para ligar a ficha, quem revisa só lê a mensagem
-        throw new ConflictException({
-          statusCode: 409,
-          error: 'Conflict',
-          message: `O prontuário ${prontuario} já é do paciente ${existente.nome}. Ligue a ficha a esse paciente ou corrija o prontuário.`,
-          pacienteId: existente.id,
-        });
-      }
-    }
+    const { usuario, ficha, dados, identificado } = await this.conferirAprovacao(id, usuarioId, dto);
 
     const validadoEm = new Date();
     const { resumo, avisos } = await this.prisma.$transaction(
@@ -440,6 +409,15 @@ export class FichaService {
               valorPosterior: m.posterior,
               justificativa: 'Transfusão do prontuário corrigida na aprovação',
             })),
+            // Pesquisa ou kit Bio-Rad que já estava no prontuário, completado ou corrigido na revisão
+            ...gravacao.examesAlterados.map((m) => ({
+              tipo: 'CAMPO_EDITADO' as const,
+              ...alvo,
+              campo: m.campo.slice(0, 100),
+              valorAnterior: m.anterior,
+              valorPosterior: m.posterior,
+              justificativa: 'Exame do prontuário completado ou corrigido na aprovação',
+            })),
           ],
         });
         return gravacao;
@@ -455,6 +433,77 @@ export class FichaService {
       gravacao: resumo,
       avisos,
     };
+  }
+
+  /**
+   * O que a aprovação gravaria, sem gravar: roda a mesma gravação numa transação e desfaz no fim.
+   * Dá os mesmos 409/422 do aprovar. A tela mostra o resumo antes de confirmar.
+   */
+  async previaAprovacao(id: number, usuarioId: number, dto: AprovarFichaDto) {
+    const { identificado } = await this.conferirAprovacao(id, usuarioId, dto);
+    let previa: ResultadoGravacao | undefined;
+    await this.prisma
+      .$transaction(
+        async (tx) => {
+          previa = await this.persistencia.salvar(tx, identificado, id, dto.pacienteId);
+          throw DESFAZER;
+        },
+        { timeout: 30_000 },
+      )
+      .catch((err: unknown) => {
+        if (err !== DESFAZER) throw err;
+      });
+    return previa;
+  }
+
+  /** Regras de antes de gravar, comuns ao aprovar e à prévia. */
+  private async conferirAprovacao(id: number, usuarioId: number, dto: AprovarFichaDto) {
+    const usuario = await this.usuarios.exigirAtivo(usuarioId);
+    const ficha = await this.carregar(id);
+    exigirRevisor(ficha, usuarioId);
+
+    const dados = sanitizarFicha(ficha.dadosExtraidos);
+    try {
+      exigirIdentificacao(dados);
+    } catch (err) {
+      throw new UnprocessableEntityException(`${mensagemDeErro(err)} Corrija antes de aprovar.`);
+    }
+    const invalidas = [
+      ...dados.transfusoes.flatMap((t, i) =>
+        t.cidadeDestino ? [] : [`Informe a cidade de destino da ${i + 1}ª transfusão.`],
+      ),
+      ...(await this.persistencia.referenciasInvalidas(this.prisma, dados)),
+    ];
+    if (invalidas.length) {
+      throw new UnprocessableEntityException(`${invalidas.join(' ')} Corrija antes de aprovar.`);
+    }
+    const identificado = dados as FichaExtraida & {
+      paciente: { nome: string };
+    };
+    const { prontuario } = dados.paciente;
+    if (!dto.pacienteId && prontuario) {
+      const existente = await this.prisma.paciente.findUnique({ where: { prontuario } });
+      if (existente) {
+        // pacienteId fora do texto: a tela usa para ligar a ficha, quem revisa só lê a mensagem
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          message: `O prontuário ${prontuario} já é do paciente ${existente.nome}. Ligue a ficha a esse paciente ou corrija o prontuário.`,
+          pacienteId: existente.id,
+        });
+      }
+    }
+    return { usuario, ficha, dados, identificado };
+  }
+
+  /** Os nºs de doação da lista que já têm transfusão gravada (o nº é único no banco). */
+  async doacoesExistentes(numeros: string[]): Promise<string[]> {
+    if (!numeros.length) return [];
+    const achadas = await this.prisma.fichaTransfusional.findMany({
+      where: { numeroDoacao: { in: numeros } },
+      select: { numeroDoacao: true },
+    });
+    return achadas.map((t) => t.numeroDoacao);
   }
 
   /** Pacientes já cadastrados parecidos com o paciente lido na ficha. */

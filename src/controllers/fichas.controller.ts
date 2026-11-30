@@ -39,6 +39,12 @@ export class FichasController {
     return this.fichas.listar(lerFiltroFichasDto(query, STATUS_REVISAO));
   }
 
+  /** GET /api/fichas/doacoes?numeros=a,b — quais desses nºs de doação já têm transfusão no banco (declarada antes de :id) */
+  @Get('doacoes')
+  doacoesExistentes(@Query('numeros') numeros?: string) {
+    return this.fichas.doacoesExistentes((numeros ?? '').split(',').map((n) => n.trim()).filter(Boolean).slice(0, 200));
+  }
+
   /** GET /api/fichas/:id — a ficha com os dados lidos pela IA, para editar */
   @Get(':id')
   detalhe(@Param('id', ParseIntPipe) id: number, @UsuarioId() usuarioId: number) {
@@ -99,6 +105,17 @@ export class FichasController {
     @Body() body: unknown,
   ) {
     return this.fichas.recusar(id, usuarioId, lerRecusarFichaDto(body));
+  }
+
+  /** POST /api/fichas/:id/aprovar/previa — mesmo body; diz o que o aprovar gravaria, sem gravar */
+  @Post(':id/aprovar/previa')
+  @HttpCode(HttpStatus.OK)
+  previaAprovacao(
+    @Param('id', ParseIntPipe) id: number,
+    @UsuarioId() usuarioId: number,
+    @Body() body: unknown,
+  ) {
+    return this.fichas.previaAprovacao(id, usuarioId, lerAprovarFichaDto(body));
   }
 
   /** POST /api/fichas/:id/aprovar — body { "pacienteId"? }; sem pacienteId cria paciente novo */

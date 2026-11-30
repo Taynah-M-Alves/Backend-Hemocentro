@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Hemocentro API",
-    "description": "As 35 rotas da API. Comece criando um usuário: o id dele fica em {{usuarioId}} e vai no header X-Usuario-Id. loteId, documentoId, fichaId, pacienteId e eventoId são preenchidos pelas próprias respostas.",
+    "description": "As 36 rotas da API. Comece criando um usuário: o id dele fica em {{usuarioId}} e vai no header X-Usuario-Id. loteId, documentoId, fichaId, pacienteId e eventoId são preenchidos pelas próprias respostas.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -784,7 +784,7 @@
                 "dados"
               ]
             },
-            "description": "Só o revisor atual, em EM_REVISAO. \"campo\" é o caminho dentro de \"dados\". Numa lista, o índice igual ao tamanho acrescenta um item e valor null remove o item. Cada alteração vira um CAMPO_EDITADO. Cidade (com a UF) e colaborador novos precisam já estar cadastrados (GET /cidades, GET /colaboradores); senão 400 com uma mensagem legível por campo (ex.: Responsável pela liberação da 3ª transfusão: \"Eliana\" não tem cadastro. Cadastre ou corrija o nome.). Valores que a IA leu e não foram alterados não travam o salvar. Anticorpos da pesquisa: edite pesquisas[i].anticorpos (especificidade até 50 caracteres, data AAAA-MM-DD ou DD/MM/AAAA, classe IgG ou IgM; outro valor dá 400). pesquisas[i].especificidade é preenchida a partir da lista (\"Anti-E, Anti-K\"); editar só esse texto refaz a lista, sem data e classe. Prova cruzada (transfusoes[i].provaCruzada): COMPATIVEL, INCOMPATIVEL, INCONCLUSIVO ou NAO_REALIZADO (aceita também \"Compatível\", \"NR\" etc.); POSITIVO ou NEGATIVO dá 400. Destino da transfusão: cidade (transfusoes[i].cidadeDestino + ufDestino) e, opcionalmente, a instituição (transfusoes[i].instituicaoDestino, nome de GET /instituicoes); instituição sem cadastro dá 400.",
+            "description": "Só o revisor atual, em EM_REVISAO. \"campo\" é o caminho dentro de \"dados\". Numa lista, o índice igual ao tamanho acrescenta um item e valor null remove o item. Cada alteração vira um CAMPO_EDITADO. Cidade (com a UF) e colaborador novos precisam já estar cadastrados (GET /cidades, GET /colaboradores); senão 400 com uma mensagem legível por campo (ex.: Responsável pela liberação da 3ª transfusão: \"Eliana\" não tem cadastro. Cadastre ou corrija o nome.). Valores que a IA leu e não foram alterados não travam o salvar. Anticorpos da pesquisa: edite pesquisas[i].anticorpos (especificidade até 50 caracteres, data AAAA-MM-DD ou DD/MM/AAAA, classe IgG ou IgM; outro valor dá 400). pesquisas[i].especificidade é preenchida a partir da lista (\"Anti-E, Anti-K\"); editar só esse texto refaz a lista, sem data e classe. Prova cruzada (transfusoes[i].provaCruzada): COMPATIVEL, INCOMPATIVEL, INCONCLUSIVO ou NAO_REALIZADO (aceita também \"Compatível\", \"NR\" etc.); POSITIVO ou NEGATIVO dá 400. PAI, TAD, autocontrole e DC Screening (transfusoes[i].testesPai, pesquisas[i].pai/tad/autocontrole/dcScreening) aceitam NEGATIVO, POSITIVO_W, POSITIVO_1 a POSITIVO_4, POSITIVO (sem grau) e NAO_REALIZADO; também entende \"W\", \"3+\", \"0\" e \"NR\". Destino da transfusão: cidade (transfusoes[i].cidadeDestino + ufDestino) e, opcionalmente, a instituição (transfusoes[i].instituicaoDestino, nome de GET /instituicoes); instituição sem cadastro dá 400.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"alteracoes\": [\n    {\n      \"campo\": \"paciente.nomeMae\",\n      \"valor\": \"Maria Helena Martins\",\n      \"pagina\": 1,\n      \"justificativa\": \"Nome completo legível na segunda linha\"\n    },\n    {\n      \"campo\": \"transfusoes[0].volMl\",\n      \"valor\": 252,\n      \"pagina\": 1\n    },\n    {\n      \"campo\": \"transfusoes[0].provaCruzada\",\n      \"valor\": \"COMPATIVEL\",\n      \"pagina\": 1\n    },\n    {\n      \"campo\": \"transfusoes[0].instituicaoDestino\",\n      \"valor\": \"Hospital Universitário Júlio Muller\",\n      \"pagina\": 1\n    },\n    {\n      \"campo\": \"kits[0].resultados[0].frio\",\n      \"valor\": \"1+\",\n      \"pagina\": 2\n    },\n    {\n      \"campo\": \"kits[0].autocontroleEnzima\",\n      \"valor\": \"0\",\n      \"pagina\": 2\n    },\n    {\n      \"campo\": \"pesquisas[0].anticorpos[1]\",\n      \"valor\": {\n        \"especificidade\": \"Anti-K\",\n        \"data\": \"2026-01-10\",\n        \"classe\": \"IgG\"\n      },\n      \"pagina\": 4\n    },\n    {\n      \"campo\": \"pesquisas[0].anticorpos[0].classe\",\n      \"valor\": \"IgM\",\n      \"pagina\": 4\n    }\n  ]\n}",
@@ -923,6 +923,57 @@
           ]
         },
         {
+          "name": "Prévia da aprovação",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "{{usuarioId}}",
+                "description": "Quem está usando o sistema (provisório até existir login)"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/fichas/{{fichaId}}/aprovar/previa",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "fichas",
+                "{{fichaId}}",
+                "aprovar",
+                "previa"
+              ]
+            },
+            "description": "Mesmo body e mesmos 409/422 do aprovar, mas não grava nada: roda a gravação numa transação e desfaz. Devolve { resumo (pacienteCriado e quantas transfusões/pesquisas/kits entram ou são ignorados), avisos, pacienteAlterado: [{ campo, anterior, posterior }] (anterior null = campo vazio que será preenchido), transfusoesAlteradas: [{ campo: \"<nº da doação>.<campo>\", anterior, posterior }] }. A tela de revisão mostra isso antes de confirmar. Sem pacienteId, simula um paciente novo (tire o body).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pacienteId\": \"{{pacienteId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.gravacao && j.gravacao.pacienteId) pm.collectionVariables.set('pacienteId', j.gravacao.pacienteId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Aprovar ficha ligando a paciente existente",
           "request": {
             "method": "POST",
@@ -1030,6 +1081,30 @@
               ]
             },
             "description": "Pelo menos um filtro é obrigatório (senão 400). idade vem null quando o paciente não tem data de nascimento (DN é opcional)."
+          }
+        },
+        {
+          "name": "Exportar prontuários (XLSX)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Usuario-Id",
+                "value": "{{usuarioId}}",
+                "description": "Quem está usando o sistema (provisório até existir login)"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pacientes/exportar",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pacientes",
+                "exportar"
+              ]
+            },
+            "description": "Todos os prontuários em prontuarios.xlsx, com as abas Pacientes, Transfusões e Pesquisas (uma linha por transfusão/pesquisa, com nome e prontuário do paciente). Gestor e colaborador. No Postman, use Send and Download."
           }
         },
         {

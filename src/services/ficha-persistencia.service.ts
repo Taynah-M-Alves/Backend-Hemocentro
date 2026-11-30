@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client.js';
+import { ResultadoProvaCruzada, ResultadoTeste } from '../generated/prisma/enums.js';
 import type {
   FichaExtraida,
   KitExtraido,
@@ -17,10 +18,12 @@ export interface ResultadoGravacao {
   resumo: ResumoGravacao;
   /** Linhas não gravadas ou gravadas sem algum dado, para conferência */
   avisos: string[];
-  /** Campos do paciente já cadastrado que a aprovação trocou (vão para a auditoria) */
+  /** Campos do paciente já cadastrado que a aprovação trocou ou preencheu (vão para a auditoria) */
   pacienteAlterado: Alteracao[];
   /** Campos de transfusões já gravadas que a revisão corrigiu (campo = "<nº da doação>.<campo>") */
   transfusoesAlteradas: Alteracao[];
+  /** Pesquisas e kits já gravados que a revisão completou ou corrigiu (campo = "<registro>.<campo>") */
+  examesAlterados: Alteracao[];
 }
 
 type Alteracao = { campo: string; anterior: string | null; posterior: string | null };
@@ -85,6 +88,8 @@ export class FichaPersistenciaService {
     pacienteExistenteId: string | null,
   ): Promise<ResultadoGravacao> {
     const avisos: string[] = [];
+    const nr = preencherNaoRealizado(ficha);
+    if (nr) avisos.push(`${nr} teste(s) sem resultado serão gravados como NR — não realizado.`);
     const transfusoesAlteradas: Alteracao[] = [];
     const { id: pacienteId, criado, alterados } = await this.salvarPaciente(
       tx,
@@ -104,23 +109,32 @@ export class FichaPersistenciaService {
       kitsIgnorados: 0,
     };
 
+    const doacoes = new Set<string>();
     for (const [i, t] of ficha.transfusoes.entries()) {
+      // Mesma doação lida duas vezes na ficha: vale a primeira linha (a que aparece na tela)
+      if (t.numeroDoacao && doacoes.has(t.numeroDoacao)) {
+        avisos.push(`Transfusão ${i + 1} (doação ${t.numeroDoacao}) repetida na ficha: vale a primeira.`);
+        resumo.transfusoesIgnoradas++;
+        continue;
+      }
+      if (t.numeroDoacao) doacoes.add(t.numeroDoacao);
       if (await this.salvarTransfusao(tx, origem, t, `Transfusão ${i + 1}`, avisos, transfusoesAlteradas))
         resumo.transfusoesCriadas++;
       else resumo.transfusoesIgnoradas++;
     }
+    const examesAlterados: Alteracao[] = [];
     for (const [i, p] of ficha.pesquisas.entries()) {
-      if (await this.salvarPesquisa(tx, origem, p, `Pesquisa ${i + 1}`, avisos))
+      if (await this.salvarPesquisa(tx, origem, p, `Pesquisa ${i + 1}`, avisos, examesAlterados))
         resumo.pesquisasCriadas++;
       else resumo.pesquisasIgnoradas++;
     }
     for (const [i, k] of ficha.kits.entries()) {
-      if (await this.salvarKit(tx, origem, k, `Kit ${i + 1}`, avisos))
+      if (await this.salvarKit(tx, origem, k, `Kit ${i + 1}`, avisos, examesAlterados))
         resumo.kitsCriados++;
       else resumo.kitsIgnorados++;
     }
 
-    return { resumo, avisos, pacienteAlterado: alterados, transfusoesAlteradas };
+    return { resumo, avisos, pacienteAlterado: alterados, transfusoesAlteradas, examesAlterados };
   }
 
   // ── Paciente ──────────────────────────────────────────────────────────────
@@ -161,9 +175,8 @@ export class FichaPersistenciaService {
       return CAMPOS_DA_REVISAO.has(campo) ? comoTexto(valor) !== comoTexto(atual) : atual === null;
     });
     await tx.paciente.update({ where: { id: existente.id }, data: Object.fromEntries(mudancas) });
-    const alterados = mudancas
-      .filter(([campo]) => existente[campo as keyof typeof existente] !== null)
-      .map(([campo, valor]) =>
+    // Inclui os campos que estavam vazios (anterior null): o resumo e a auditoria mostram tudo o que mudou
+    const alterados = mudancas.map(([campo, valor]) =>
         campo === 'municipioId'
           ? { campo: 'municipio', anterior: nomeMunicipio(existente.municipio), posterior: `${municipio} / ${ufMunicipio}` }
           : { campo, anterior: comoTexto(existente[campo as keyof typeof existente]), posterior: comoTexto(valor) },
@@ -256,35 +269,64 @@ export class FichaPersistenciaService {
     p: PesquisaExtraida,
     rotulo: string,
     avisos: string[],
+    alteradas: Alteracao[],
   ): Promise<boolean> {
     if (!p.dataPesquisa) {
       avisos.push(`${rotulo} não foi gravada: faltou a data.`);
       return false;
     }
 
-    const { dataPesquisa, responsavel, fenotipagem, anticorpos, ...resultados } = p;
-    // Mesmo paciente + mesma data + mesmos resultados = documento repetido
-    const chave = {
-      pacienteId: origem.pacienteId,
-      dataPesquisa: paraData(dataPesquisa),
-      gs: p.gs,
-      rh: p.rh,
-      tad: p.tad,
-      pai: p.pai,
-      autocontrole: p.autocontrole,
-      interpretacao: p.interpretacao,
-    };
-    if (await tx.pesquisaAnticorpos.findFirst({ where: chave })) {
-      avisos.push(`${rotulo} (${dataPesquisa}) já estava no banco.`);
+    const { dataPesquisa, responsavel, fenotipagem, anticorpos, pagina, ...resultados } = p;
+    const dados = { ...resultados, responsavelPesquisaId: await this.idColaborador(tx, responsavel) };
+    // Mesmo paciente + mesma data = a mesma pesquisa: a revisão completa ou corrige o que já foi gravado
+    const chave = { pacienteId: origem.pacienteId, dataPesquisa: paraData(dataPesquisa) };
+    const existente = await tx.pesquisaAnticorpos.findFirst({
+      where: chave,
+      include: { fenotipagem: true, anticorpos: true, responsavelPesquisa: true },
+    });
+    if (existente) {
+      const registro = `pesquisa ${dataPesquisa}`;
+      const mudancas = diferencas(existente, dados);
+      if (mudancas.length) {
+        await tx.pesquisaAnticorpos.update({ where: { id: existente.id }, data: Object.fromEntries(mudancas) });
+      }
+      const nomes = { responsavelPesquisaId: [existente.responsavelPesquisa?.nome ?? null, responsavel] };
+      alteradas.push(...comoAlteracoes(registro, existente, mudancas, nomes));
+
+      for (const f of fenotipagem) {
+        const atual = existente.fenotipagem.find((e) => e.antigeno === f.antigeno);
+        if (atual?.resultado === f.resultado) continue;
+        await tx.fenotipagemAntigeno.upsert({
+          where: { pesquisaId_antigeno: { pesquisaId: existente.id, antigeno: f.antigeno } },
+          create: { pesquisaId: existente.id, ...f },
+          update: { resultado: f.resultado },
+        });
+        alteradas.push({ campo: `${registro}.fenotipagem ${f.antigeno}`, anterior: atual?.resultado ?? null, posterior: f.resultado });
+      }
+      // Anticorpo só é acrescentado (nunca removido): o que já está no prontuário fica
+      const novos = anticorpos.filter(
+        (a) => !existente.anticorpos.some((e) => e.especificidade.toLowerCase() === a.especificidade.toLowerCase()),
+      );
+      if (novos.length) {
+        await tx.anticorpoIdentificado.createMany({
+          data: novos.map((a) => ({ ...a, pesquisaId: existente.id, data: a.data ? paraData(a.data) : null })),
+        });
+        alteradas.push(...novos.map((a) => ({ campo: `${registro}.anticorpo`, anterior: null, posterior: a.especificidade })));
+      }
+      avisos.push(
+        alteradas.some((a) => a.campo.startsWith(`${registro}.`))
+          ? `${rotulo} (${dataPesquisa}) já estava no banco e foi completada/corrigida.`
+          : `${rotulo} (${dataPesquisa}) já estava no banco.`,
+      );
       return false;
     }
 
     await tx.pesquisaAnticorpos.create({
       data: {
-        ...resultados,
+        ...dados,
         ...origem,
+        pagina,
         dataPesquisa: chave.dataPesquisa,
-        responsavelPesquisaId: await this.idColaborador(tx, responsavel),
         fenotipagem: { create: fenotipagem },
         anticorpos: {
           create: anticorpos.map((a) => ({ ...a, data: a.data ? paraData(a.data) : null })),
@@ -300,21 +342,41 @@ export class FichaPersistenciaService {
     k: KitExtraido,
     rotulo: string,
     avisos: string[],
+    alteradas: Alteracao[],
   ): Promise<boolean> {
-    const { tipo, dataPesquisa, resultados, ...campos } = k;
+    const { tipo, dataPesquisa, resultados, pagina, ...campos } = k;
     if (!tipo || !dataPesquisa) {
       avisos.push(`${rotulo} não foi gravado: faltou o tipo (DiaCell/DiaPanel) ou a data.`);
       return false;
     }
 
-    const chave = {
-      pacienteId: origem.pacienteId,
-      tipo,
-      dataPesquisa: paraData(dataPesquisa),
-      interpretacao: k.interpretacao,
-    };
-    if (await tx.kitId.findFirst({ where: chave })) {
-      avisos.push(`${rotulo} (${dataPesquisa}) já estava no banco.`);
+    // Mesmo paciente + mesmo tipo + mesma data = a mesma folha: a revisão completa ou corrige o que já foi gravado
+    const chave = { pacienteId: origem.pacienteId, tipo, dataPesquisa: paraData(dataPesquisa) };
+    const existente = await tx.kitId.findFirst({ where: chave, include: { resultados: true } });
+    if (existente) {
+      const registro = `${tipo === 'DIAPANEL' ? 'DiaPanel' : 'DiaCell'} ${dataPesquisa}`;
+      const mudancas = diferencas(existente, campos);
+      if (mudancas.length) {
+        await tx.kitId.update({ where: { id: existente.id }, data: Object.fromEntries(mudancas) });
+      }
+      alteradas.push(...comoAlteracoes(registro, existente, mudancas));
+      for (const r of resultados) {
+        const { celula, ...leituras } = r;
+        const atual = existente.resultados.find((e) => e.celula === celula);
+        const novas = atual ? diferencas(atual, leituras) : Object.entries(leituras).filter(([, v]) => v !== null);
+        if (!novas.length) continue;
+        await tx.resultadoCelula.upsert({
+          where: { kitId_celula: { kitId: existente.id, celula } },
+          create: { kitId: existente.id, celula, ...leituras },
+          update: Object.fromEntries(novas),
+        });
+        alteradas.push(...comoAlteracoes(`${registro}.célula ${celula}`, atual ?? {}, novas));
+      }
+      avisos.push(
+        alteradas.some((a) => a.campo.startsWith(`${registro}.`))
+          ? `${rotulo} (${dataPesquisa}) já estava no banco e foi completado/corrigido.`
+          : `${rotulo} (${dataPesquisa}) já estava no banco.`,
+      );
       return false;
     }
 
@@ -322,6 +384,7 @@ export class FichaPersistenciaService {
       data: {
         ...campos,
         ...chave,
+        pagina,
         fichaDigitalizadaId: origem.fichaDigitalizadaId,
         // Uma célula repetida na leitura violaria @@unique([kitId, celula]); fica a última
         resultados: {
@@ -379,6 +442,57 @@ function referencias(f: FichaExtraida): Referencia[] {
     ]),
     ...f.pesquisas.flatMap((p, i) => colaborador(`Responsável pela ${i + 1}ª pesquisa`, p.responsavel)),
   ];
+}
+
+/**
+ * Teste sem resultado na revisão vira NR na aprovação (só na cópia que vai ser gravada, nunca no rascunho):
+ * PAI e prova cruzada das transfusões; PAI, TAD, autocontrole e DC-Screening das pesquisas. Devolve quantos.
+ */
+function preencherNaoRealizado(f: FichaExtraida): number {
+  let total = 0;
+  for (const t of f.transfusoes) {
+    if (!t.testesPai) {
+      t.testesPai = ResultadoTeste.NAO_REALIZADO;
+      total++;
+    }
+    if (!t.provaCruzada) {
+      t.provaCruzada = ResultadoProvaCruzada.NAO_REALIZADO;
+      total++;
+    }
+  }
+  for (const p of f.pesquisas) {
+    for (const campo of ['pai', 'tad', 'autocontrole', 'dcScreening'] as const) {
+      if (!p[campo]) {
+        p[campo] = ResultadoTeste.NAO_REALIZADO;
+        total++;
+      }
+    }
+  }
+  return total;
+}
+
+/**
+ * Campos com valor na revisão e diferentes do que está gravado (vazio na revisão não apaga).
+ * Só maiúsculas/minúsculas diferentes ("Negativo" e "NEGATIVO") não contam como mudança.
+ */
+function diferencas(atual: object, novos: Record<string, unknown>): [string, unknown][] {
+  const texto = (v: unknown) => comoTexto(v)?.toLocaleLowerCase('pt-BR') ?? null;
+  return Object.entries(novos).filter(
+    ([campo, valor]) => valor !== null && texto(valor) !== texto((atual as Record<string, unknown>)[campo]),
+  );
+}
+
+/** Mudanças em "<registro>.<campo>" para o resumo e a auditoria; `nomes` troca ids pelo nome. */
+function comoAlteracoes(
+  registro: string,
+  atual: object,
+  mudancas: [string, unknown][],
+  nomes: Record<string, (string | null)[]> = {},
+): Alteracao[] {
+  return mudancas.map(([campo, valor]) => {
+    const [anterior, posterior] = nomes[campo] ?? [comoTexto((atual as Record<string, unknown>)[campo]), comoTexto(valor)];
+    return { campo: `${registro}.${campo.replace(/Id$/, '')}`, anterior, posterior };
+  });
 }
 
 /** Compara pelo valor, não pelo campo: remover uma linha muda os índices das seguintes. */
