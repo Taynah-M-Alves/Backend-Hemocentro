@@ -132,7 +132,7 @@ export class AuditoriaService {
       e.instituicaoId ?? '',
       e.usuarioAlteradoId ?? '',
     ]);
-    return gerarXlsx('Trilha de auditoria', [cabecalho, ...linhas]);
+    return gerarXlsx({ 'Trilha de auditoria': [cabecalho, ...linhas] });
   }
 }
 

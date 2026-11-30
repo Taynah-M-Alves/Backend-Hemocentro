@@ -13,6 +13,7 @@ import {
   paraData,
 } from '../utils/formatos.js';
 import { paginado } from '../utils/paginacao.js';
+import { gerarXlsx } from '../utils/xlsx.js';
 import { PrismaService } from './prisma.service.js';
 import { UsuarioService } from './usuario.service.js';
 
@@ -266,8 +267,62 @@ export class PacienteService {
     };
   }
 
+  /** Todos os prontuários em .xlsx: abas Pacientes, Transfusões e Pesquisas. */
+  async exportarXlsx(usuarioId: number): Promise<Buffer> {
+    await this.usuarios.exigirAtivo(usuarioId);
+    const pacientes = await this.prisma.paciente.findMany({
+      orderBy: { nome: 'asc' },
+      include: {
+        municipio: COM_UF,
+        fichasTransfusionais: {
+          orderBy: { dataEnvio: 'asc' },
+          include: {
+            cidadeDestino: COM_UF,
+            instituicaoDestino: { select: { nome: true } },
+            responsavelLiberacao: { select: { nome: true } },
+          },
+        },
+        pesquisasAnticorpos: {
+          orderBy: { dataPesquisa: 'asc' },
+          include: { responsavelPesquisa: { select: { nome: true } } },
+        },
+      },
+    });
+    const data = (d: Date | null) => (d ? dataSemHora(d).split('-').reverse().join('/') : '');
+    const quem = (p: { nome: string; prontuario: number | null }) => [p.nome, p.prontuario ?? ''];
+    return gerarXlsx({
+      Pacientes: [
+        ['Nome', 'Prontuário', 'Nascimento', 'Sexo', 'Raça/cor', 'ABO/Rh', 'CPF', 'Cartão SUS',
+          'Nome social', 'Mãe', 'Pai', 'Município', 'Diagnóstico', 'Alergias'],
+        ...pacientes.map((p) => [
+          ...quem(p), data(p.dataNascimento), enumTexto(p.sexo), enumTexto(p.raca), enumTexto(p.aboRh),
+          p.cpf ?? '', p.cartaoSus ?? '', p.nomeSocial ?? '', p.nomeMae ?? '', p.nomePai ?? '',
+          nomeMunicipio(p.municipio) ?? '', p.diagnostico ?? '', p.alergias ?? '',
+        ]),
+      ],
+      Transfusões: [
+        ['Paciente', 'Prontuário', 'Data', 'Hemocomponente', 'Nº doação', 'GR.S/RhD', 'Volume (mL)',
+          'PAI', 'Prova cruzada', 'Destino', 'Instituição', 'Responsável'],
+        ...pacientes.flatMap((p) => p.fichasTransfusionais.map((t) => [
+          ...quem(p), data(t.dataEnvio), t.tipoHemocomponente, t.numeroDoacao, enumTexto(t.grsRhd), t.volMl,
+          enumTexto(t.testesPai), enumTexto(t.provaCruzada), nomeMunicipio(t.cidadeDestino) ?? '',
+          t.instituicaoDestino?.nome ?? '', t.responsavelLiberacao?.nome ?? '',
+        ])),
+      ],
+      Pesquisas: [
+        ['Paciente', 'Prontuário', 'Data', 'GS', 'Rh', 'D fraco', 'PAI', 'TAD', 'Autocontrole',
+          'DC-Screening', 'Especificidade', 'Interpretação', 'Observação', 'Solicitante', 'Responsável'],
+        ...pacientes.flatMap((p) => p.pesquisasAnticorpos.map((q) => [
+          ...quem(p), data(q.dataPesquisa), enumTexto(q.gs), enumTexto(q.rh), q.dFraco ?? '',
+          enumTexto(q.pai), enumTexto(q.tad), enumTexto(q.autocontrole), enumTexto(q.dcScreening),
+          q.especificidade ?? '', q.interpretacao ?? '', q.observacao ?? '', q.solicitante ?? '', q.responsavelPesquisa?.nome ?? '',
+        ])),
+      ],
+    });
+  }
+
   /**
-   * Pacientes já cadastrados com o mesmo nome e nascimento, ou o mesmo nome da mãe.
+   * Pacientes já cadastrados com o mesmo nome (sem diferenciar maiúsculas).
    * É uma sugestão de comparação, não a confirmação de que é a mesma pessoa.
    */
   async semelhantes(p: Pick<PacienteExtraido, 'nome' | 'dataNascimento' | 'nomeMae'>) {
@@ -275,7 +330,7 @@ export class PacienteService {
     if (!p.nome) return [];
 
     const pacientes = await this.prisma.paciente.findMany({
-      where: { OR: criterios },
+      where: { nome: igual(p.nome) },
       take: 10,
       include: { _count: { select: { fichasDigitalizadas: VALIDADAS } } },
     });
@@ -332,3 +387,7 @@ export class PacienteService {
     });
   }
 }
+
+/** Valor de enum legível: A_POSITIVO → A+, NAO_REALIZADO → NAO REALIZADO. */
+const enumTexto = (v: string | null) =>
+  v ? v.replace(/_POSITIVO$/, '+').replace(/_NEGATIVO$/, '-').replace(/_/g, ' ') : '';
