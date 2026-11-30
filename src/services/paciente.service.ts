@@ -271,13 +271,8 @@ export class PacienteService {
    * É uma sugestão de comparação, não a confirmação de que é a mesma pessoa.
    */
   async semelhantes(p: Pick<PacienteExtraido, 'nome' | 'dataNascimento' | 'nomeMae'>) {
-    const criterios = [
-      ...(p.nome && p.dataNascimento
-        ? [{ nome: igual(p.nome), dataNascimento: paraData(p.dataNascimento) }]
-        : []),
-      ...(p.nomeMae ? [{ nomeMae: igual(p.nomeMae) }] : []),
-    ];
-    if (!criterios.length) return [];
+    // Só pelo nome: DN e mãe lidos errado não escondem o paciente; "coincide" mostra o resto à revisora
+    if (!p.nome) return [];
 
     const pacientes = await this.prisma.paciente.findMany({
       where: { OR: criterios },
